@@ -1,0 +1,38 @@
+# Review Path
+
+An offline-first, single-user Python code-review PWA designed for three-minute practice on an iPhone 14 Pro.
+
+## What is included
+
+- Ten named Python topics with four curated reviews each
+- Ten additional topic-specific bonus drills
+- Four plausible choices per question, each with question-specific near-miss feedback
+- Plain-language choices without review-severity shorthand
+- Balanced correct-answer positions and answer lengths to prevent guessing shortcuts
+- Fixed local scoring with no AI, API, or subjective grading
+- Coach hints with a deterministic 15% score reduction
+- Dedicated answer explanations gated by an `I understand` action
+- Two-sentence reusable principles that explain both the rule and when it matters
+- A full-screen topic Coach debrief with thumb rules and spot/fix guidance
+- First-attempt accuracy, top-five issue diagnosis, streaks, and lifetime stats
+- Bonus practice launched directly from a missed topic in Insights
+- Checkpoints at Levels 5 and 10
+- Seven-day inactivity recovery from the last completed checkpoint
+- Local-only persistence with no API, account, or remote database
+- Installable manifest and offline app-shell cache
+
+## Run locally
+
+```sh
+npm run serve
+```
+
+Then open `http://localhost:4173`.
+
+## Verify
+
+```sh
+npm test
+```
+
+Progress is stored in browser `localStorage` under `review-path-progress-v2`.

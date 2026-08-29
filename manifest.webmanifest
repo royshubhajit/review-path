@@ -1,0 +1,21 @@
+{
+  "name": "Review Path — Python Code Review",
+  "short_name": "Review Path",
+  "description": "Bite-sized Python code review training for engineering manager interviews.",
+  "id": "./",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f3f0e8",
+  "theme_color": "#15241d",
+  "categories": ["education", "productivity"],
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
