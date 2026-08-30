@@ -7,10 +7,11 @@ import {
   freshProgress,
   lastCheckpointBefore,
   levelQuestionProgress,
-  nextQuestionIndex,
   normalizeProgress,
   progressStats,
+  questionOrderForVisit,
   questionKey,
+  reconcileCurriculumProgress,
   recordAttempt,
   recordFirstAttempt,
   scoreOption,
@@ -24,10 +25,25 @@ let view = "home";
 let mode = "main";
 let activeLevelId = 1;
 let activeQuestionIndex = 0;
+let activeQuestionOrder = [];
+let activeReviewReplay = false;
 let activeBonusQuestion = null;
 let session = newSession();
 let resetNotice = null;
 let progress = loadProgress();
+const TOTAL_CORE_QUESTIONS = REVIEW_LEVELS.reduce(
+  (total, level) => total + level.questions.length,
+  0
+);
+
+const curriculumResult = reconcileCurriculumProgress(progress, REVIEW_LEVELS);
+progress = curriculumResult.progress;
+if (curriculumResult.changed) {
+  resetNotice =
+    "This path now has twelve reviews per topic. Your previous answers and lifetime results are saved; continue from Level " +
+    curriculumResult.reopenedLevel +
+    " to complete the new material.";
+}
 
 const inactivityResult = applyInactivityReset(progress);
 progress = inactivityResult.progress;
@@ -39,8 +55,8 @@ if (inactivityResult.reset) {
     "Welcome back. Your active path restarted from " +
     checkpointLabel +
     " after seven inactive days. Lifetime results remain in Insights.";
-  saveProgress();
 }
+if (curriculumResult.changed || inactivityResult.reset) saveProgress();
 
 render();
 registerServiceWorker();
@@ -51,6 +67,7 @@ function newSession() {
     selectedScore: null,
     usedHint: false,
     explanation: false,
+    expandedWrongIds: [],
     levelComplete: false,
     bonusComplete: false
   };
@@ -143,8 +160,8 @@ function renderHome() {
           <h1>${allComplete ? "Foundation set complete." : "Level " + levelId + " is ready."}</h1>
           <p>${
             allComplete
-              ? "Ten topics and forty reviews complete. Keep sharp with bonus practice."
-              : escapeHtml(currentLevel.topic) + " · Question " + (questionCount + 1) + " of 4"
+              ? "Ten topics and " + TOTAL_CORE_QUESTIONS + " reviews complete. Keep sharp with bonus practice."
+              : escapeHtml(currentLevel.topic) + " · Question " + Math.min(questionCount + 1, currentLevel.questions.length) + " of " + currentLevel.questions.length
           }</p>
         </div>
         <div class="progress-ring" style="--progress: ${percentage * 3.6}deg" aria-label="${percentage}% complete">
@@ -183,7 +200,7 @@ function renderHome() {
         <div class="coach-icon">?</div>
         <div>
           <p class="eyebrow">MASTERY MODEL</p>
-          <h3>Four reviews per topic</h3>
+          <h3>Twelve reviews per topic</h3>
           <p>Correct answers open a focused explanation. Tap I understand before moving forward.</p>
         </div>
       </section>
@@ -210,7 +227,7 @@ function renderTopicRow(level) {
         <strong>${escapeHtml(level.topic)}</strong>
         <small>${escapeHtml(level.description)}</small>
       </span>
-      <span class="topic-progress">${mastered ? "4/4" : done + "/4"}</span>
+      <span class="topic-progress">${mastered ? level.questions.length + "/" + level.questions.length : done + "/" + level.questions.length}</span>
     </button>
   `;
 }
@@ -227,10 +244,12 @@ function activeContext() {
     return { level: null, question: activeBonusQuestion, questionIndex: 0, total: 1 };
   }
   const level = REVIEW_LEVELS.find((item) => item.id === activeLevelId) ?? REVIEW_LEVELS[0];
+  const questionId = activeQuestionOrder[activeQuestionIndex] ?? level.questions[0].id;
+  const completedCount = levelQuestionProgress(progress, level);
   return {
     level,
-    question: level.questions[activeQuestionIndex],
-    questionIndex: activeQuestionIndex,
+    question: level.questions.find((item) => item.id === questionId) ?? level.questions[0],
+    questionIndex: activeReviewReplay ? activeQuestionIndex : completedCount,
     total: level.questions.length
   };
 }
@@ -241,7 +260,12 @@ function renderQuestion() {
   const isBonus = mode === "bonus";
   const progressPercent = isBonus
     ? 100
-    : (((level.id - 1) * level.questions.length + questionIndex + 1) / 40) * 100;
+    : ((REVIEW_LEVELS.slice(0, level.id - 1).reduce(
+        (sum, item) => sum + item.questions.length,
+        0
+      ) + questionIndex + 1) /
+        TOTAL_CORE_QUESTIONS) *
+      100;
 
   return renderShell(
     `
@@ -255,7 +279,7 @@ function renderQuestion() {
         <p class="eyebrow">${
           isBonus
             ? "BONUS DRILL · " + escapeHtml(question.issue.toUpperCase())
-            : "LEVEL " + level.id + " · " + escapeHtml(level.topic.toUpperCase()) + " · " + (questionIndex + 1) + "/4"
+            : "LEVEL " + level.id + " · " + escapeHtml(level.topic.toUpperCase()) + " · " + (questionIndex + 1) + "/" + total
         }</p>
         <h1>${escapeHtml(question.title)}</h1>
         <p>${escapeHtml(question.context)}</p>
@@ -335,7 +359,7 @@ function renderExplanation() {
 
       <section class="answer-hero">
         <div class="answer-check">✓</div>
-        <p class="eyebrow">${isBonus ? "BONUS ANSWER" : escapeHtml(level.topic.toUpperCase()) + " · " + (questionIndex + 1) + "/4"}</p>
+        <p class="eyebrow">${isBonus ? "BONUS ANSWER" : escapeHtml(level.topic.toUpperCase()) + " · " + (questionIndex + 1) + "/" + total}</p>
         <h1>Why this is right</h1>
         <p>${escapeHtml(question.explanation)}</p>
       </section>
@@ -344,6 +368,8 @@ function renderExplanation() {
         <p class="eyebrow">STRONG REVIEW COMMENT</p>
         <blockquote>${escapeHtml(answer.text)}</blockquote>
       </section>
+
+      ${renderWrongAnswerReviews(question)}
 
       <section class="code-card corrected-code" aria-label="Safer Python approach">
         <div class="code-toolbar">
@@ -370,13 +396,42 @@ function renderExplanation() {
   );
 }
 
+function renderWrongAnswerReviews(question) {
+  const wrongOptions = question.options.filter((option) => option.id !== question.correctOptionId);
+  return `
+    <section class="wrong-answer-review" aria-labelledby="wrong-answer-title">
+      <p class="eyebrow">COMPARE THE ALTERNATIVES</p>
+      <h2 id="wrong-answer-title">Why the other reviews fall short</h2>
+      <p>Tap each answer to see the specific reasoning it misses.</p>
+      <div class="wrong-answer-list">
+        ${wrongOptions
+          .map((option) => {
+            const optionIndex = question.options.findIndex((item) => item.id === option.id);
+            const expanded = session.expandedWrongIds.includes(option.id);
+            return `
+              <article class="wrong-answer-item ${expanded ? "expanded" : ""}">
+                <button data-wrong-option="${option.id}" aria-expanded="${expanded}">
+                  <span class="option-key">${String.fromCharCode(65 + optionIndex)}</span>
+                  <span>${escapeHtml(option.text)}</span>
+                  <i aria-hidden="true">${expanded ? "−" : "+"}</i>
+                </button>
+                ${expanded ? `<p>${escapeHtml(option.feedback)}</p>` : ""}
+              </article>
+            `;
+          })
+          .join("")}
+      </div>
+    </section>
+  `;
+}
+
 function renderLevelComplete() {
   const level = REVIEW_LEVELS.find((item) => item.id === activeLevelId);
   return renderShell(
     `
       <section class="coach-complete" role="dialog" aria-modal="true" aria-labelledby="coach-title">
         <header class="coach-complete-top">
-          <span>LEVEL ${level.id} · 4/4</span>
+          <span>LEVEL ${level.id} · ${level.questions.length}/${level.questions.length}</span>
           <span>◆ ${progress.currentStreak} day streak</span>
         </header>
 
@@ -440,7 +495,7 @@ function renderBonusComplete() {
 function renderStats() {
   const stats = progressStats(progress, REVIEW_LEVELS);
   const understood = progress.understoodQuestions.length;
-  const completionPercentage = Math.round((understood / 40) * 100);
+  const completionPercentage = Math.round((understood / TOTAL_CORE_QUESTIONS) * 100);
   return renderShell(
     `
       <header class="topbar page-topbar">
@@ -449,7 +504,7 @@ function renderStats() {
       </header>
 
       <section class="insight-hero">
-        <div><p>Question mastery</p><strong>${completionPercentage}%</strong><span>${understood} of 40 understood</span></div>
+        <div><p>Question mastery</p><strong>${completionPercentage}%</strong><span>${understood} of ${TOTAL_CORE_QUESTIONS} understood</span></div>
         <div><p>First-try accuracy</p><strong>${stats.accuracy}%</strong><span>${stats.correctCount} of ${stats.attempted} reviews</span></div>
       </section>
 
@@ -538,6 +593,9 @@ function bindInteractions() {
   app.querySelectorAll("[data-option]").forEach((element) => {
     element.addEventListener("click", () => answerQuestion(element.dataset.option));
   });
+  app.querySelectorAll("[data-wrong-option]").forEach((element) => {
+    element.addEventListener("click", () => toggleWrongExplanation(element.dataset.wrongOption));
+  });
   app.querySelectorAll("[data-practice-topic]").forEach((element) => {
     element.addEventListener("click", () => beginBonus(decodeURIComponent(element.dataset.practiceTopic)));
   });
@@ -557,12 +615,22 @@ function beginLevel(levelId) {
   activeBonusQuestion = null;
   activeLevelId = Math.max(1, Math.min(levelId, REVIEW_LEVELS.length));
   const level = REVIEW_LEVELS[activeLevelId - 1];
-  const next = nextQuestionIndex(progress, level);
-  activeQuestionIndex = next >= level.questions.length ? 0 : next;
+  const visitOrder = questionOrderForVisit(progress, level);
+  activeQuestionOrder = visitOrder.questionIds;
+  activeReviewReplay = visitOrder.replay;
+  activeQuestionIndex = 0;
   session = newSession();
   view = "learn";
   render();
   window.scrollTo({ top: 0, behavior: "instant" });
+}
+
+function toggleWrongExplanation(optionId) {
+  if (!session.explanation) return;
+  session.expandedWrongIds = session.expandedWrongIds.includes(optionId)
+    ? session.expandedWrongIds.filter((id) => id !== optionId)
+    : [...session.expandedWrongIds, optionId];
+  render();
 }
 
 function beginBonus(issue) {
@@ -628,7 +696,10 @@ function acknowledgeExplanation() {
   }
 
   progress = understandQuestion(progress, questionKey(level.id, question.id));
-  if (questionIndex === total - 1) {
+  const topicComplete = activeReviewReplay
+    ? activeQuestionIndex === activeQuestionOrder.length - 1
+    : levelQuestionProgress(progress, level) === total;
+  if (topicComplete) {
     progress = completeLevel(progress, level.id);
     session = newSession();
     session.levelComplete = true;

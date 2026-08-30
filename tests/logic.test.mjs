@@ -9,20 +9,27 @@ import {
   levelQuestionProgress,
   nextQuestionIndex,
   progressStats,
+  questionOrderForVisit,
   questionKey,
+  reconcileCurriculumProgress,
   recordFirstAttempt,
   scoreOption,
   understandQuestion
 } from "../logic.js";
 
-test("ten named topics contain forty core questions and ten bonus drills", () => {
+test("ten named topics contain one hundred twenty core questions and ten bonus drills", () => {
   assert.equal(REVIEW_LEVELS.length, 10);
-  assert.equal(REVIEW_LEVELS.reduce((sum, level) => sum + level.questions.length, 0), 40);
+  assert.equal(REVIEW_LEVELS.reduce((sum, level) => sum + level.questions.length, 0), 120);
   assert.equal(BONUS_QUESTIONS.length, 10);
+  const allQuestionIds = REVIEW_LEVELS.flatMap((level) => [
+    ...level.questions.map((question) => question.id),
+    level.bonus.id
+  ]);
+  assert.equal(new Set(allQuestionIds).size, 130);
   assert.ok(REVIEW_LEVELS.some((level) => level.topic === "Naming conventions"));
   assert.ok(REVIEW_LEVELS.some((level) => level.topic === "Space complexity"));
   for (const level of REVIEW_LEVELS) {
-    assert.equal(level.questions.length, 4);
+    assert.equal(level.questions.length, 12);
     assert.equal(level.coach.thumbRules.length, 3);
     assert.ok(level.coach.message.length > 60);
     assert.ok(level.coach.identify.length > 60);
@@ -109,6 +116,50 @@ test("understanding gates question progress and resumes at the next question", (
   progress = understandQuestion(progress, questionKey(level.id, level.questions[0].id));
   assert.equal(levelQuestionProgress(progress, level), 1);
   assert.equal(nextQuestionIndex(progress, level), 1);
+});
+
+test("each topic visit shuffles only unfinished questions and completed topics replay in a fresh order", () => {
+  const level = REVIEW_LEVELS[0];
+  const firstKey = questionKey(level.id, level.questions[0].id);
+  const progress = understandQuestion(freshProgress(), firstKey);
+  const earlyVisit = questionOrderForVisit(progress, level, () => 0);
+  const laterVisit = questionOrderForVisit(progress, level, () => 0.5);
+
+  assert.equal(earlyVisit.replay, false);
+  assert.equal(earlyVisit.questionIds.length, 11);
+  assert.equal(new Set(earlyVisit.questionIds).size, 11);
+  assert.ok(!earlyVisit.questionIds.includes(level.questions[0].id));
+  assert.notDeepEqual(earlyVisit.questionIds, laterVisit.questionIds);
+
+  const completedProgress = level.questions.reduce(
+    (current, question) => understandQuestion(current, questionKey(level.id, question.id)),
+    freshProgress()
+  );
+  const replay = questionOrderForVisit(completedProgress, level, () => 0);
+  assert.equal(replay.replay, true);
+  assert.equal(replay.questionIds.length, 12);
+  assert.equal(new Set(replay.questionIds).size, 12);
+});
+
+test("expanded topics preserve old answers but reopen active mastery", () => {
+  const oldQuestionIds = REVIEW_LEVELS[0].questions.slice(0, 4).map((question) =>
+    questionKey(1, question.id)
+  );
+  const oldProgress = {
+    ...freshProgress(),
+    currentLevel: 3,
+    masteredLevels: [1, 2],
+    lifetimeCompletedLevels: [1, 2],
+    understoodQuestions: oldQuestionIds
+  };
+  const reconciled = reconcileCurriculumProgress(oldProgress, REVIEW_LEVELS);
+
+  assert.equal(reconciled.changed, true);
+  assert.equal(reconciled.reopenedLevel, 1);
+  assert.equal(reconciled.progress.currentLevel, 1);
+  assert.deepEqual(reconciled.progress.masteredLevels, []);
+  assert.deepEqual(reconciled.progress.lifetimeCompletedLevels, [1, 2]);
+  assert.deepEqual(reconciled.progress.understoodQuestions, oldQuestionIds);
 });
 
 test("seven inactive days return active mastery to the last checkpoint", () => {

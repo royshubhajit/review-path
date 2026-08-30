@@ -1,3 +1,5 @@
+import { QUESTION_ADDITIONS } from "./question-additions.js";
+
 const CORRECT = { issue: 40, impact: 25, action: 25, tone: 10 };
 const PARTIAL = [
   { issue: 14, impact: 7, action: 7, tone: 10 },
@@ -45,7 +47,9 @@ function plainChoice(text) {
 function level(value) {
   return {
     ...value,
-    questions: value.questions.map((item) => question(value.topic, item)),
+    questions: [...value.questions, ...(QUESTION_ADDITIONS[value.id] ?? [])].map((item) =>
+      question(value.topic, item)
+    ),
     bonus: question(value.topic, value.bonus)
   };
 }

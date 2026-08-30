@@ -123,10 +123,52 @@ export function nextQuestionIndex(progress, level) {
   return index === -1 ? level.questions.length : index;
 }
 
+export function shuffledQuestionIds(level, random = Math.random) {
+  const ids = level.questions.map((question) => question.id);
+  for (let index = ids.length - 1; index > 0; index -= 1) {
+    const swapIndex = Math.floor(random() * (index + 1));
+    [ids[index], ids[swapIndex]] = [ids[swapIndex], ids[index]];
+  }
+  return ids;
+}
+
+export function questionOrderForVisit(progress, level, random = Math.random) {
+  const shuffledIds = shuffledQuestionIds(level, random);
+  const pendingIds = shuffledIds.filter(
+    (questionId) => !progress.understoodQuestions.includes(questionKey(level.id, questionId))
+  );
+  return {
+    questionIds: pendingIds.length ? pendingIds : shuffledIds,
+    replay: pendingIds.length === 0
+  };
+}
+
 export function levelQuestionProgress(progress, level) {
   return level.questions.filter((item) =>
     progress.understoodQuestions.includes(questionKey(level.id, item.id))
   ).length;
+}
+
+export function reconcileCurriculumProgress(progress, levels) {
+  const completedLevelIds = progress.masteredLevels.filter((levelId) => {
+    const level = levels.find((item) => item.id === levelId);
+    return level && levelQuestionProgress(progress, level) === level.questions.length;
+  });
+  const reopenedLevelIds = progress.masteredLevels.filter(
+    (levelId) => !completedLevelIds.includes(levelId)
+  );
+  if (!reopenedLevelIds.length) return { progress, changed: false, reopenedLevel: null };
+
+  const reopenedLevel = Math.min(...reopenedLevelIds);
+  return {
+    changed: true,
+    reopenedLevel,
+    progress: {
+      ...progress,
+      currentLevel: Math.min(progress.currentLevel, reopenedLevel),
+      masteredLevels: completedLevelIds
+    }
+  };
 }
 
 export function completeLevel(progress, levelId, todayKey = localDateKey()) {

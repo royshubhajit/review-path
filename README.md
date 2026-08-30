@@ -4,7 +4,7 @@ An offline-first, single-user Python code-review PWA designed for three-minute p
 
 ## What is included
 
-- Ten named Python topics with four curated reviews each
+- Ten named Python topics with twelve curated reviews each
 - Ten additional topic-specific bonus drills
 - Four plausible choices per question, each with question-specific near-miss feedback
 - Plain-language choices without review-severity shorthand
@@ -12,6 +12,8 @@ An offline-first, single-user Python code-review PWA designed for three-minute p
 - Fixed local scoring with no AI, API, or subjective grading
 - Coach hints with a deterministic 15% score reduction
 - Dedicated answer explanations gated by an `I understand` action
+- A clickable explanation for every incorrect alternative after the right answer is found
+- A fresh randomized order for unfinished questions whenever a topic is reopened
 - Two-sentence reusable principles that explain both the rule and when it matters
 - A full-screen topic Coach debrief with thumb rules and spot/fix guidance
 - First-attempt accuracy, top-five issue diagnosis, streaks, and lifetime stats
