@@ -1,5 +1,6 @@
 import { REVIEW_LEVELS, findPracticeQuestions } from "./levels.js";
 import { CURRICULUM_TESTS, findCurriculumTest, testAfterLevel } from "./assessments.js";
+import { conceptArticleFor } from "./concept-articles.js";
 import {
   NOTIFICATION_STORAGE_KEY,
   freshNotificationState,
@@ -54,6 +55,7 @@ let activeAssessmentId = null;
 let assessmentPhase = "intro";
 let activeTestResult = null;
 let assessmentTimerId = null;
+let articleModalQuestionId = null;
 let session = newSession();
 let resetNotice = null;
 let progress = loadProgress();
@@ -121,6 +123,9 @@ document.addEventListener("visibilitychange", () => {
   scheduleNotificationCheck();
   render();
 });
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && articleModalQuestionId) closeArticleModal();
+});
 
 function newSession() {
   return {
@@ -129,6 +134,7 @@ function newSession() {
     usedHint: false,
     attemptedOptionIds: [],
     explanation: false,
+    codeView: "improved",
     expandedWrongIds: [],
     levelComplete: false,
     bonusComplete: false
@@ -646,12 +652,11 @@ function renderExplanation() {
 
       ${renderWrongAnswerReviews(question)}
 
-      <section class="code-card corrected-code" aria-label="Safer Python approach">
-        <div class="code-toolbar">
-          <span class="fixed-label">IMPROVED</span><strong>change.py</strong><span class="language-chip">PY</span>
-        </div>
-        <pre><code>${escapeHtml(question.correctedCode)}</code></pre>
-      </section>
+      ${renderCodeComparison(question)}
+
+      <button class="secondary-button article-read-more" data-article-question="${escapeHtml(question.id)}">
+        <span>Read more about this concept</span><span aria-hidden="true">↗</span>
+      </button>
 
       <section class="principle explanation-principle">
         <strong>KEEP THIS PRINCIPLE</strong><p>${escapeHtml(question.principle)}</p>
@@ -665,10 +670,53 @@ function renderExplanation() {
       <button class="primary-button understand-button" data-action="understand">
         <span>I understand</span><span>→</span>
       </button>
+      ${renderArticleModal(articleModalQuestionId)}
     `,
     "learn",
     true
   );
+}
+
+function renderCodeComparison(question) {
+  const showOriginal = session.codeView === "original";
+  const label = showOriginal ? "ORIGINAL" : "IMPROVED";
+  const code = showOriginal ? question.code : question.correctedCode;
+  return `
+    <section class="code-comparison" aria-label="Original and improved Python comparison">
+      <div class="comparison-switcher" role="group" aria-label="Choose code version">
+        <button class="comparison-tab ${showOriginal ? "active" : ""}" data-code-view="original" aria-pressed="${showOriginal}">Original</button>
+        <button class="comparison-tab ${showOriginal ? "" : "active"}" data-code-view="improved" aria-pressed="${!showOriginal}">Improved</button>
+      </div>
+      <section class="code-card corrected-code" aria-label="${label.toLowerCase()} Python approach">
+        <div class="code-toolbar">
+          <span class="fixed-label">${label}</span><strong>change.py</strong><span class="language-chip">PY</span>
+        </div>
+        <pre><code>${escapeHtml(code)}</code></pre>
+      </section>
+    </section>
+  `;
+}
+
+function renderArticleModal(questionId) {
+  if (!questionId) return "";
+  const article = conceptArticleFor(questionId);
+  const keyPoints = Array.isArray(article?.keyPoints) ? article.keyPoints : [];
+  return `
+    <div class="article-modal-backdrop" data-action="close-article-backdrop">
+      <section class="article-modal" role="dialog" aria-modal="true" aria-labelledby="article-modal-title" tabindex="-1">
+        <header class="article-modal-header">
+          <div><p class="eyebrow">CONCEPT GUIDE</p><h2 id="article-modal-title">${escapeHtml(article?.title ?? "Concept guide")}</h2></div>
+          <button class="icon-button article-close" data-action="close-article" aria-label="Close concept guide">×</button>
+        </header>
+        ${article
+          ? `<p class="article-intro">${escapeHtml(article.intro ?? "")}</p>
+            ${keyPoints.length ? `<section class="article-key-points"><h3>Key points</h3><ul>${keyPoints.map((point) => `<li>${escapeHtml(point)}</li>`).join("")}</ul></section>` : ""}
+            ${article.example ? `<section class="article-example"><h3>Example</h3><pre><code>${escapeHtml(article.example.code ?? "")}</code></pre><p>${escapeHtml(article.example.explanation ?? "")}</p></section>` : ""}
+            ${article.reviewLens ? `<aside class="article-review-lens"><strong>Review lens</strong><p>${escapeHtml(article.reviewLens)}</p></aside>` : ""}`
+          : `<p class="article-intro">There is no extended guide for this question yet. The explanation above is the complete review for now.</p>`}
+      </section>
+    </div>
+  `;
 }
 
 function renderWrongAnswerReviews(question) {
@@ -906,14 +954,45 @@ function renderAssessmentResults(assessment, result) {
           ${result.topicResults.map((topic) => `<div><span>${escapeHtml(topic.topic)}</span><strong>${topic.correct}/${topic.total}</strong></div>`).join("")}
         </section>
 
+        ${renderAssessmentReviewList(assessment, result)}
+
         ${result.passed
           ? `<button class="primary-button" data-action="continue-after-test"><span>${nextLevel ? "Continue to " + escapeHtml(nextLevel.topic) : "Return to home"}</span><span>→</span></button>`
           : `<button class="primary-button" data-action="retry-test"><span>Try a new question set</span><span>↻</span></button><button class="secondary-button" data-view="stats">Practice weak topics first</button>`}
+        ${renderArticleModal(articleModalQuestionId)}
       </section>
     `,
     "learn",
     true
   );
+}
+
+function renderAssessmentReviewList(assessment, result) {
+  const questionIds = Array.isArray(result.questionIds)
+    ? result.questionIds
+    : (result.questionResults ?? []).map((item) => item.questionId);
+  if (!questionIds.length) return "";
+  return `
+    <section class="assessment-review-list" aria-labelledby="assessment-review-title">
+      <div class="assessment-review-heading"><div><p class="eyebrow">QUESTION REVIEW</p><h2 id="assessment-review-title">Your 15 answers</h2></div><span>Tap Read more for a concept guide.</span></div>
+      <div class="assessment-review-items">
+        ${questionIds.map((questionId, index) => {
+          const question = assessment.questions.find((item) => item.id === questionId);
+          if (!question) return "";
+          const selectedId = result.answers?.[questionId] ?? result.questionResults?.find((item) => item.questionId === questionId)?.selectedOptionId ?? null;
+          const isCorrect = selectedId === question.correctOptionId;
+          const selected = question.options.find((option) => option.id === selectedId);
+          return `
+            <article class="assessment-review-item ${isCorrect ? "correct" : "missed"}">
+              <div class="assessment-review-status" aria-label="${isCorrect ? "Correct" : selected ? "Missed" : "Unanswered"}">${isCorrect ? "✓" : selected ? "×" : "–"}</div>
+              <div class="assessment-review-copy"><strong>Q${index + 1} · ${escapeHtml(question.issue)}</strong><span>${escapeHtml(question.title)}</span><small>${selected ? `Your answer: ${escapeHtml(selected.text)}` : "Unanswered"}</small></div>
+              <button class="article-list-button" data-article-question="${escapeHtml(question.id)}" aria-label="Read more about question ${index + 1}">Read more</button>
+            </article>
+          `;
+        }).join("")}
+      </div>
+    </section>
+  `;
 }
 
 function formatDuration(milliseconds) {
@@ -1018,6 +1097,7 @@ function bindInteractions() {
         return;
       }
       stopAssessmentTimer();
+      articleModalQuestionId = null;
       view = target;
       render();
     });
@@ -1033,6 +1113,12 @@ function bindInteractions() {
   });
   app.querySelectorAll("[data-wrong-option]").forEach((element) => {
     element.addEventListener("click", () => toggleWrongExplanation(element.dataset.wrongOption));
+  });
+  app.querySelectorAll("[data-code-view]").forEach((element) => {
+    element.addEventListener("click", () => setCodeView(element.dataset.codeView));
+  });
+  app.querySelectorAll("[data-article-question]").forEach((element) => {
+    element.addEventListener("click", () => openArticleModal(element.dataset.articleQuestion));
   });
   app.querySelectorAll("[data-practice-topic]").forEach((element) => {
     element.addEventListener("click", () => beginPractice(decodeURIComponent(element.dataset.practiceTopic)));
@@ -1066,6 +1152,10 @@ function bindInteractions() {
     render();
   });
   app.querySelector('[data-action="reset-progress"]')?.addEventListener("click", resetAllProgress);
+  app.querySelector('[data-action="close-article"]')?.addEventListener("click", closeArticleModal);
+  app.querySelector('[data-action="close-article-backdrop"]')?.addEventListener("click", (event) => {
+    if (event.target === event.currentTarget) closeArticleModal();
+  });
 }
 
 function beginLevel(levelId) {
@@ -1073,6 +1163,7 @@ function beginLevel(levelId) {
   activeBonusQuestion = null;
   activePracticeQuestions = [];
   activePracticeIndex = 0;
+  articleModalQuestionId = null;
   activeLevelId = Math.max(1, Math.min(levelId, REVIEW_LEVELS.length));
   const level = REVIEW_LEVELS[activeLevelId - 1];
   if (!progress.masteredLevels.includes(level.id) && !isLevelUnlocked(progress, level.id)) {
@@ -1099,9 +1190,30 @@ function toggleWrongExplanation(optionId) {
   render();
 }
 
+function setCodeView(codeView) {
+  if (!session.explanation || !["original", "improved"].includes(codeView)) return;
+  session.codeView = codeView;
+  render();
+}
+
+function openArticleModal(questionId) {
+  if (view === "test" && assessmentPhase === "running") return;
+  if (!questionId) return;
+  articleModalQuestionId = questionId;
+  render();
+  app.querySelector(".article-modal")?.focus();
+}
+
+function closeArticleModal() {
+  if (!articleModalQuestionId) return;
+  articleModalQuestionId = null;
+  render();
+}
+
 function beginPractice(issue) {
   const practice = findPracticeQuestions(issue);
   if (!practice.length) return;
+  articleModalQuestionId = null;
   mode = "bonus";
   activePracticeQuestions = shuffleItems(practice);
   activePracticeIndex = 0;
@@ -1125,6 +1237,7 @@ function shuffleItems(items) {
 function beginAssessment(testId) {
   const assessment = findCurriculumTest(testId);
   if (!assessment || (!isTestUnlocked(progress, assessment) && !progress.passedTests.includes(testId))) return;
+  articleModalQuestionId = null;
   activeAssessmentId = assessment.id;
   activeTestResult = null;
   if (progress.activeTest?.testId === assessment.id) {
@@ -1143,6 +1256,7 @@ function beginAssessment(testId) {
 function startAssessment() {
   const assessment = findCurriculumTest(activeAssessmentId);
   if (!assessment || !isTestUnlocked(progress, assessment)) return;
+  articleModalQuestionId = null;
   const questions = selectAssessmentQuestions(assessment);
   const startedAt = Date.now();
   progress = {

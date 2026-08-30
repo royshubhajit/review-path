@@ -13,6 +13,10 @@ An offline-first, single-user Python code-review PWA designed for three-minute p
 - Coach hints recorded separately without changing the try-based score
 - Dedicated answer explanations gated by an `I understand` action
 - A clickable explanation for every incorrect alternative after the right answer is found
+- An Original/Improved code switch on every post-answer explanation
+- Question-specific Read More concept guides with two key ideas, a Python example, and a review lens
+- Post-test answer review with Read More access only after the timed assessment is submitted
+- Rounded, larger mobile typography tuned at the iPhone 14 Pro 393 × 852 CSS-pixel viewport
 - A fresh randomized order for unfinished questions whenever a topic is reopened
 - Try-based lesson scoring: 100, 50, 25, or 0 from the first through fourth distinct choice
 - Three cumulative 30-minute curriculum tests after topics 3, 6, and 10
@@ -45,3 +49,7 @@ npm test
 ```
 
 Progress is stored in browser `localStorage` under `review-path-progress-v2`; reminder slots use `review-path-notifications-v1`.
+
+## Content authoring policy
+
+Question prompts, answer choices, explanations, and question-specific Read More lessons require a frontier-model content pass and deterministic validation before release. UI-only implementation may use a lighter model. The shipped PWA never calls a model or external scoring API at runtime.

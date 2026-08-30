@@ -178,7 +178,7 @@ export const QUESTION_ADDITIONS = {
       answer: "get_invoice hides an email side effect. Separate invoice creation from sending so preview calls remain read-only.",
       distractors: [
         wrong("Rename email_invoice to notify_customer because the current helper name exposes the transport rather than the business outcome.", "That rename may improve the lower-level command, but callers of get_invoice would still have no warning that any notification occurs."),
-        wrong("Prefix get_invoice with async so callers know that the function performs work beyond returning an already available object.", "Async describes scheduling mechanics, not the customer-visible side effect, and this function is not shown as a coroutine."),
+        wrong("Rename get_invoice to build_and_return_invoice; the email can remain because the new name makes construction explicit.", "The new name reveals construction but still hides the externally visible email side effect that preview callers must not trigger."),
         wrong("Rename invoice to generated_invoice so the local variable records that it was built during this call rather than fetched from storage.", "The local name becomes clearer, but the public function contract still disguises an email send behind a getter-style name.")
       ],
       correctIndex: 2,
@@ -393,7 +393,7 @@ export const QUESTION_ADDITIONS = {
       code: "def chunks(items, chunk_size):\n    for start in range(0, len(items), chunk_size):\n        yield items[start:start + chunk_size]",
       question: "What boundary validation is missing?",
       hint: "Test the configuration values zero and negative one.",
-      answer: "A zero chunk_size raises from range and a negative value silently yields nothing for a forward interval. Validate chunk_size > 0 with a clear configuration error.",
+      answer: "Validate chunk_size > 0; zero is invalid and a negative step cannot traverse increasing bounds.",
       distractors: [
         wrong("Clamp chunk_size to len(items) so oversized, zero, and negative settings always produce one complete batch.", "Clamping invalid values silently hides operator mistakes, and an empty input still makes zero an invalid range step."),
         wrong("Use abs(chunk_size) as the range step so negative operator values preserve their intended magnitude while moving forward.", "Converting invalid input creates surprising behavior and zero remains invalid; the contract should reject nonsensical configuration explicitly."),
@@ -521,7 +521,7 @@ export const QUESTION_ADDITIONS = {
       code: "class Account:\n    @property\n    def balance(self):\n        self.refresh_from_bank()\n        repository.save(self)\n        return self._balance",
       question: "Which API design issue matters most?",
       hint: "Property access usually looks cheap and observational to a caller.",
-      answer: "The balance property hides remote I/O and persistence, so harmless reads can block and write repeatedly. Expose an explicit refresh command and keep the property local.",
+      answer: "The property hides remote I/O and a write. Keep it local and expose refresh as an explicit command.",
       distractors: [
         wrong("Memoize balance with cached_property so the bank and repository are contacted only once for each Account instance.", "Caching reduces repetition but still hides the first external read and write behind attribute access and introduces unstated staleness."),
         wrong("Rename _balance to cached_balance so readers know the field may not match the bank until the property refresh completes.", "The private field name is not the public contract. Calling account.balance would still unexpectedly perform network and storage effects."),
@@ -539,7 +539,7 @@ export const QUESTION_ADDITIONS = {
       code: "def save_events(events):\n    if any(event.invalid for event in events):\n        raise ValueError(\"invalid event\")\n    repository.save_all(events)",
       question: "What state transition should the review call out?",
       hint: "any may stop early, but it still advances a one-pass input.",
-      answer: "Validation consumes some or all of a generator, so save_all receives only the remainder. Validate and save in one pass or materialize under an explicit size bound.",
+      answer: "Validation advances generator inputs, so persistence sees only the remainder. Materialize once under a size bound.",
       distractors: [
         wrong("Replace any with all so validation traverses the entire generator before save_all and therefore leaves it positioned consistently.", "Traversing the entire generator leaves it fully exhausted; consistency does not make the events available for the subsequent save."),
         wrong("Call iter(events) separately for validation and persistence so each consumer receives its own iterator object over the same source.", "For generator inputs, iter returns the same object and current position. It does not duplicate or rewind the stream."),
@@ -613,21 +613,21 @@ export const QUESTION_ADDITIONS = {
       code: "try:\n    repository.save(order)\nexcept DatabaseError as error:\n    logger.exception(\"save failed\")\n    raise error",
       question: "What should the review change about re-raising?",
       hint: "Inside an except block, raise and raise error do not preserve traceback history identically.",
-      answer: "raise error restarts the traceback at the handler. Use bare raise to preserve the original failure location.",
+      answer: "raise error adds the handler frame to the existing traceback. Use bare raise to re-raise without adding that extra frame.",
       distractors: [
         wrong("Remove the raise because logger.exception already records the failure and duplicate propagation creates noisy request-level logs.", "Logging does not make the failed save successful. Swallowing the error can let callers continue as though the order was persisted."),
         wrong("Wrap error in RuntimeError without chaining so request code depends only on a stable application exception type.", "Translation can be valid, but suppressing the original cause discards the diagnostic evidence the requirement explicitly needs."),
         wrong("Return error from the except block so callers can decide whether to retry without paying the cost of exception propagation.", "Returning an exception changes the function contract and is easy for callers to mistake for a successful saved value." )
       ],
       correctIndex: 2,
-      explanation: "A bare raise re-raises the active exception with its existing traceback, while raise error adds the handler as a new origin point.",
+      explanation: "Both forms retain the original failing frames, but raise error adds a new raise site in the handler. Bare raise propagates the active exception with its traceback unchanged.",
       principle: "When propagating the same exception from its handler, use bare raise to preserve the original traceback. When translating to a domain exception, chain the original cause explicitly so both abstraction and diagnosis survive.",
       correctedCode: "try:\n    repository.save(order)\nexcept DatabaseError:\n    logger.exception(\"save failed\")\n    raise"
     },
     {
       id: "errors-partial-transaction",
       title: "A failed second write leaves half a change",
-      context: "Creating an order and reserving inventory must commit together or have no effect.",
+      context: "Order insertion and inventory reservation use the same transactional database session and must commit together or have no effect.",
       code: "def place(order):\n    repository.insert(order)\n    inventory.reserve(order.items)\n    repository.commit()",
       question: "Which failure path is missing?",
       hint: "Consider inventory.reserve raising after the order insert succeeds.",
@@ -638,7 +638,7 @@ export const QUESTION_ADDITIONS = {
         wrong("Catch the reservation exception and mark the order as pending so a background task can finish inventory allocation later.", "That is a different saga-style business workflow requiring explicit states and compensation; it cannot be introduced implicitly inside this atomic contract." )
       ],
       correctIndex: 1,
-      explanation: "The code defines only a success commit. It does not guarantee rollback when the second operation fails after the first write.",
+      explanation: "Because both writes share one transactional session, a reservation failure must roll back the earlier insert instead of leaving a partial order.",
       principle: "For operations that promise atomicity, review the first failure after each side effect and verify a rollback or compensation path. Success ordering alone does not define what persistent state remains after an exception.",
       correctedCode: "def place(order):\n    with repository.transaction():\n        repository.insert(order)\n        inventory.reserve(order.items)"
     },
@@ -716,19 +716,19 @@ export const QUESTION_ADDITIONS = {
     },
     {
       id: "errors-lost-cause",
-      title: "The domain error lost its evidence",
-      context: "The API exposes OrderSaveError while logs must retain the underlying database failure chain.",
+      title: "The domain error lacks an explicit cause",
+      context: "The API exposes OrderSaveError, and error tooling requires the underlying DatabaseError to be available through __cause__.",
       code: "try:\n    repository.save(order)\nexcept DatabaseError:\n    raise OrderSaveError(order.id)",
-      question: "What diagnostic improvement is required?",
+      question: "Which change establishes the required causal contract?",
       hint: "Python supports explicit exception chaining during translation.",
-      answer: "The translation should chain the caught DatabaseError with raise ... from error so operators retain the original cause behind OrderSaveError.",
+      answer: "Catch DatabaseError as error and raise OrderSaveError(order.id) from error so the database failure becomes the explicit cause.",
       distractors: [
         wrong("Raise the original DatabaseError directly because preserving provider details is more important than exposing a stable domain exception.", "That leaks infrastructure coupling to API callers and abandons the stated OrderSaveError boundary instead of combining both needs."),
         wrong("Include str(error) in the OrderSaveError message so the original database exception no longer needs to remain in the traceback.", "A string loses the original type, structured attributes, and traceback, and may expose sensitive provider text to callers."),
         wrong("Log DatabaseError at warning level, then raise OrderSaveError from None so request logs contain one clean stack trace.", "Suppressing context makes the raised error easier to read but removes the causal chain needed to diagnose the failed database operation." )
       ],
       correctIndex: 1,
-      explanation: "The domain translation is appropriate, but it omits explicit chaining to retain the original database error as the cause.",
+      explanation: "A new exception raised in an except block retains implicit context, but raise ... from error sets __cause__ explicitly for reliable boundary traversal.",
       principle: "Translate low-level exceptions at abstraction boundaries, but preserve causal evidence with explicit chaining. Callers receive a stable domain contract while operators retain the original type, location, and traceback.",
       correctedCode: "try:\n    repository.save(order)\nexcept DatabaseError as error:\n    raise OrderSaveError(order.id) from error"
     }
@@ -1087,7 +1087,7 @@ export const QUESTION_ADDITIONS = {
       code: "@lru_cache(maxsize=None)\ndef search(query):\n    return expensive_search(query)",
       question: "What production behavior should the review flag?",
       hint: "Every distinct argument becomes a retained cache entry.",
-      answer: "An unlimited cache retains every unique query and result for the process lifetime. Use a measured size bound and expiry appropriate to result freshness.",
+      answer: "maxsize=None retains every unique query and result for process lifetime. Use a measured size bound and freshness policy.",
       distractors: [
         wrong("Hash query before calling search so long user strings consume a fixed amount of memory as cache keys.", "Shorter keys do not bound the number or size of cached results, and hashing introduces collision and privacy-design questions."),
         wrong("Call search.cache_clear after every successful request so no stale result remains for a later user.", "Clearing after each call removes all caching benefit and is a fragile global side effect rather than a bounded policy."),
@@ -1105,7 +1105,7 @@ export const QUESTION_ADDITIONS = {
       code: "def process(audit_events):\n    for_validation, for_archive = itertools.tee(audit_events, 2)\n    validate_all(for_validation)\n    archive_all(for_archive)",
       question: "Which hidden buffer can grow large?",
       hint: "tee must remember items consumed by one iterator until the other catches up.",
-      answer: "tee buffers every event consumed during validation because archival has not started, effectively retaining the whole stream. Combine work in one pass or use bounded durable staging.",
+      answer: "tee retains every event until the lagging archival pass consumes it. Process validation and archival together in one pass.",
       distractors: [
         wrong("Reverse validation and archival so the tee buffer contains serialized archive responses rather than full audit event objects.", "tee buffers the original input items regardless of which consumer leads; sequential full passes still retain the entire lag."),
         wrong("Create the tee iterators inside each helper so their internal buffering becomes eligible for collection when that helper returns.", "The second pass still needs every original item, so the buffering must survive until it consumes them; relocating creation does not remove the lag."),
@@ -1123,9 +1123,9 @@ export const QUESTION_ADDITIONS = {
       code: "def export_logs(entries):\n    lines = [format_entry(entry) for entry in entries]\n    return \"\n\".join(lines)",
       question: "What peak-memory problem should be reviewed?",
       hint: "Both the list of strings and the final joined string coexist near return.",
-      answer: "The function retains every formatted line and then allocates the combined string, creating multiple full-output copies. Yield encoded lines to a streaming response.",
+      answer: "The formatted-line list and joined result coexist at peak. Yield each encoded line directly to the response.",
       distractors: [
-        wrong("Use a tuple comprehension for lines so the container cannot be accidentally changed before the join completes.", "Tuples still retain every formatted line, and Python has no tuple comprehension; converting a generator would materialize it anyway."),
+        wrong("Convert the formatted-line list to a tuple before join so its fixed size lets join reuse the tuple's storage.", "A tuple still retains every line, and join must allocate the complete output; immutability does not enable storage reuse."),
         wrong("Call join on a generator expression so Python receives lines lazily without ever storing all formatted strings.", "str.join must determine and assemble the complete result, so it materializes or retains all components and allocates one full string."),
         wrong("Intern each formatted line before adding it to lines so repeated messages share storage across the export.", "Log lines often differ by timestamps and identifiers, and interning unbounded content can increase long-lived memory retention." )
       ],
@@ -1255,7 +1255,7 @@ export const QUESTION_ADDITIONS = {
       distractors: [
         wrong("Check a global shutting_down flag inside the except block so cancellation exits only when the process has begun its formal shutdown sequence.", "Cancellation may occur for deadlines and caller abandonment too; a global flag adds races and still intercepts the task's native control signal."),
         wrong("Increase the sleep during exceptions so a cancelled task consumes less CPU while the event loop waits for it to finish.", "The task still does not finish because cancellation was swallowed; a longer delay only makes shutdown slower."),
-        wrong("Replace BaseException with Exception because every cancellation in supported Python versions is guaranteed to bypass ordinary exceptions.", "Using Exception is safer in modern asyncio, but the robust review is to catch the explicit retryable poll error rather than rely on hierarchy details." )
+        wrong("Catch asyncio.CancelledError separately, log it, and continue the loop so shutdown cannot interrupt an in-flight poll.", "Continuing still consumes the cancellation signal. Cleanup may run, but the task must re-raise cancellation and exit." )
       ],
       correctIndex: 2,
       explanation: "The loop catches all BaseException values, including cancellation, and then performs another wait instead of terminating.",
@@ -1287,7 +1287,7 @@ export const QUESTION_ADDITIONS = {
       code: "client = LegacyClient()\n\ndef fetch_all(urls):\n    with ThreadPoolExecutor(max_workers=8) as pool:\n        return list(pool.map(client.fetch, urls))",
       question: "Which shared-state issue matters most?",
       hint: "All workers invoke methods on the same mutable client instance.",
-      answer: "Eight threads concurrently mutate one non-thread-safe client, so headers and responses can cross requests. Give each worker its own client or use a supported synchronized pool.",
+      answer: "The documented non-thread-safe client is shared by eight workers. Give each worker an isolated client instance.",
       distractors: [
         wrong("Increase max_workers to match the URL count so each fetch begins immediately and spends less time sharing the client.", "More simultaneous calls increase contention and the probability of corrupting the same mutable session state."),
         wrong("Copy the urls list before pool.map so worker iteration cannot observe changes made by the caller during execution.", "Protecting the input collection does not isolate the shared LegacyClient object used by every worker."),
@@ -1321,20 +1321,20 @@ export const QUESTION_ADDITIONS = {
     {
       id: "reliability-dual-write",
       title: "The database commits before the event publishes",
-      context: "Every confirmed order must eventually produce one OrderConfirmed event for downstream fulfillment.",
+      context: "Every confirmed order must eventually trigger one fulfillment transition; event delivery may be retried.",
       code: "def confirm(order):\n    order.status = \"confirmed\"\n    repository.save(order)\n    event_bus.publish(OrderConfirmed(order.id))",
       question: "Which production failure should the review prioritize?",
       hint: "The process can stop after either side effect while the two systems commit independently.",
-      answer: "A crash between commits loses the event. Store an outbox row in the order transaction and publish later.",
+      answer: "A crash can lose the event, while publish retries can duplicate it. Use a stable-ID outbox event and deduplicate consumption.",
       distractors: [
         wrong("Publish the event before saving the order so fulfillment begins only after the message broker confirms durable delivery.", "That reverses the inconsistency: consumers can observe an event for an order whose database transaction later fails."),
         wrong("Retry event_bus.publish three times inline so short broker outages are unlikely to leave the order without its event.", "Retries reduce probability but cannot cover process death or a long outage after the database commit, and they extend request latency."),
         wrong("Wrap both calls in the repository database transaction so an event-bus exception automatically rolls back the broker publish.", "A local database transaction cannot roll back a separately committed external message without a distributed transaction protocol." )
       ],
       correctIndex: 0,
-      explanation: "The database and broker are independent commit domains. A failure between them permanently violates the order-to-event invariant.",
-      principle: "When one business action writes to multiple systems, enumerate every failure point between commits. Use a transactional outbox or another durable coordination pattern rather than relying on call order and best-effort retries.",
-      correctedCode: "def confirm(order):\n    with repository.transaction():\n        order.status = \"confirmed\"\n        repository.save(order)\n        outbox.add(OrderConfirmed(order.id))"
+      explanation: "The database and broker commit separately. An atomic outbox closes the loss gap, while stable event identity makes retries safe to deduplicate.",
+      principle: "Atomically store an outbox event with stable identity when work spans commit domains. Expect at-least-once delivery and make publication or consumption idempotent.",
+      correctedCode: "def confirm(order):\n    event = OrderConfirmed(\n        event_id=f\"order:{order.id}:confirmed\",\n        order_id=order.id,\n    )\n    with repository.transaction():\n        order.status = \"confirmed\"\n        repository.save(order)\n        outbox.add(event)"
     },
     {
       id: "reliability-timeout-budget",

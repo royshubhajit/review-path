@@ -262,6 +262,7 @@ export function gradeAssessment(assessment, questionIds, answers) {
     .filter(Boolean);
   const byTopic = new Map();
   let correct = 0;
+  const questionResults = [];
   for (const question of questions) {
     const isCorrect = answers[question.id] === question.correctOptionId;
     correct += isCorrect ? 1 : 0;
@@ -269,9 +270,21 @@ export function gradeAssessment(assessment, questionIds, answers) {
     current.total += 1;
     current.correct += isCorrect ? 1 : 0;
     byTopic.set(question.issue, current);
+    questionResults.push({
+      questionId: question.id,
+      issue: question.issue,
+      selectedOptionId: answers[question.id] ?? null,
+      correctOptionId: question.correctOptionId,
+      isCorrect
+    });
   }
   const percentage = questions.length ? Math.round((correct / questions.length) * 100) : 0;
   return {
+    questionIds: questions.map((question) => question.id),
+    answers: Object.fromEntries(
+      questions.map((question) => [question.id, answers[question.id] ?? null])
+    ),
+    questionResults,
     correct,
     total: questions.length,
     percentage,

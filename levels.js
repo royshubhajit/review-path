@@ -156,7 +156,7 @@ export const REVIEW_LEVELS = [
       code: "def selection(items=None):\n    items = items or DEFAULT_ITEMS\n    return items",
       question: "Which input is accidentally replaced?",
       hint: "In a Boolean check, both None and an empty list count as false.",
-      answer: "items or [] also replaces a valid empty list. Check items is None when only None means missing.",
+      answer: "items or DEFAULT_ITEMS also replaces a valid empty list. Check items is None when only None means missing.",
       distractors: [
         near("Major: copy items with list(items) before applying the fallback so callers cannot mutate the returned selection.", "Copying an empty list still leaves it falsy, so the current fallback will continue to replace it."),
         near("Major: reject empty collections as invalid input and require callers to use None when they want no selection.", "That changes the stated API, where an empty collection deliberately represents an empty result."),
@@ -191,7 +191,7 @@ export const REVIEW_LEVELS = [
         code: "def active_names(users):\n    list = [user.name for user in users if user.active]\n    return list",
         question: "Which naming issue matters?",
         hint: "Look for a name Python already provides.",
-        answer: "The name list hides Python's list constructor and what the variable holds. Rename it active_names to keep both meaning and built-in access clear.",
+        answer: "list shadows the constructor and hides the collection's contents; rename it active_names.",
         distractors: [
           near("Major: import builtins and call builtins.list later so this local name cannot break constructor access.", "Qualification avoids one failure but leaves a vague, misleading local name and makes every later call compensate for it."),
           near("Suggestion: rename users to active_users because the comprehension filters out inactive accounts.", "The input still contains all users; this name would misdescribe it and leave list shadowing untouched."),
@@ -259,7 +259,7 @@ export const REVIEW_LEVELS = [
     bonus: {
       id: "bonus-naming",
       title: "Bonus: the unlabeled duration",
-      context: "Two clients interpret duration in different units.",
+      context: "Two third-party clients accept only numeric durations: one interprets them as seconds and the other as milliseconds.",
       code: "delay = 5000\nseconds_client.wait(delay)\nmillis_client.wait(delay)",
       question: "What should the boundary reveal?",
       hint: "The number carries no unit.",
@@ -267,7 +267,7 @@ export const REVIEW_LEVELS = [
       distractors: [
         near("Major: validate that delay is positive before either client call so invalid durations fail at the shared boundary.", "Range validation is useful but cannot tell either client whether the valid number is milliseconds or seconds."),
         near("Major: standardize both clients on seconds by changing the milliseconds client wrapper in the same release.", "A shared unit is a good longer-term design, but the existing client contract still needs an explicit safe migration and conversion."),
-        near("Suggestion: store delay as a timedelta object and let each client convert it to its preferred numeric unit.", "A duration type could be robust, but these client APIs still require explicit conversion at their boundaries; it is not automatic.")
+        near("Suggestion: pass a timedelta to both clients so their numeric APIs infer the required unit from the object.", "These APIs accept only numbers, so neither can infer a unit from a timedelta. The conversion must be explicit at each boundary.")
       ],
       correctIndex: 1,
       explanation: "A unitless name lets clients interpret the same number differently.",
@@ -321,7 +321,7 @@ export const REVIEW_LEVELS = [
         distractors: [
           near("Major: iterate with enumerate and decrement the local index after each removal so the next token is revisited.", "Changing the local index does not change the list iterator's internal position, so adjacent matches can still be skipped."),
           near("Major: collect expired indexes and delete them from lowest to highest after the scan.", "Deleting lower indexes first shifts every later index; deletion would need reverse ordering, which this proposal omits."),
-          near("Suggestion: iterate with reversed(tokens) and continue using tokens.remove(token) for each expired value.", "Reverse traversal reduces index shifting, but remove searches by equality and can delete a different duplicate; filtering is unambiguous.")
+          near("Suggestion: iterate over range(len(tokens)) and remove tokens[index]; fixed numeric indexes prevent the list iterator from skipping.", "Removing an element shifts every later numeric index, so the forward range can skip an adjacent expired token or exceed the shortened list.")
         ],
         explanation: "Removing shifts later elements while the iterator advances, so adjacent expired tokens can be skipped.",
         principle: "Do not add or remove elements from a collection while an iterator is walking that same structure. Separate selection from mutation so the iterator sees a stable sequence and every item is evaluated once.",
@@ -348,7 +348,7 @@ export const REVIEW_LEVELS = [
       {
         id: "loops-pairs",
         title: "Self-comparisons and duplicates",
-        context: "Each unique pair should be compared exactly once.",
+        context: "Each pair of distinct input positions should be compared exactly once; service IDs may temporarily collide during migrations.",
         code: "for i in range(len(services)):\n    for j in range(len(services)):\n        compare(services[i], services[j])",
         question: "Which bounds match the requirement?",
         hint: "Earlier pairs are already complete.",
@@ -359,7 +359,7 @@ export const REVIEW_LEVELS = [
           near("Suggestion: skip i == j and let compare cache the reverse result when it sees the same pair again.", "This avoids self-work but relies on hidden caching and still schedules every distinct pair twice.")
         ],
         correctIndex: 3,
-        explanation: "The loops produce self-pairs and both A,B and B,A. Starting at i+1 visits only unseen pairs.",
+        explanation: "The full loops produce self-pairs and both position orders. Starting the inner index at i + 1 visits each pair of distinct positions once.",
         principle: "When generating unique unordered pairs, encode the requirement in the loop boundaries instead of removing duplicates afterward. The second index should begin immediately after the first index.",
         correctedCode: "for i in range(len(services)):\n    for j in range(i + 1, len(services)):\n        compare(services[i], services[j])"
       }
@@ -407,7 +407,7 @@ export const REVIEW_LEVELS = [
         code: "def add_tag(tag, tags=[]):\n    tags.append(tag)\n    return tags",
         question: "Which comment blocks this?",
         hint: "When is the default list created?",
-        answer: "The default list is created once and shared by every call, so tags leak between requests. Use None and create a new list inside.",
+        answer: "The default list is shared across calls. Use None and allocate a fresh list when omitted.",
         distractors: [
           near("Major: call tags.clear() before appending so stale values from earlier calls cannot remain in the shared list.", "Clearing also destroys a list explicitly supplied by the caller and does not repair the shared-default ownership contract."),
           near("Major: protect the append with a process-wide lock so concurrent requests cannot modify the default together.", "A lock may serialize mutations, but sequential requests still share and inherit the same list state."),
@@ -565,18 +565,18 @@ export const REVIEW_LEVELS = [
       {
         id: "errors-context",
         title: "Context lost at the boundary",
-        context: "Responders need the database error and order ID.",
+        context: "Callers require a stable OrderSaveError, while responders need the order ID and underlying DatabaseError.",
         code: "try:\n    repository.save(order)\nexcept DatabaseError:\n    raise RuntimeError(\"save failed\")",
-        question: "How should context be added?",
+        question: "How should the boundary preserve both contracts?",
         hint: "Python can chain a domain error to its cause.",
-        answer: "Raise the order error with its ID and chain the original DatabaseError using raise ... from.",
+        answer: "Raise OrderSaveError with the order ID and chain the caught DatabaseError using raise ... from error.",
         distractors: [
           near("Major: log the order ID with logger.exception and then raise the current RuntimeError without explicit chaining.", "The log contains evidence, but callers still receive a generic contract and the causal relationship depends on separate log correlation."),
           near("Major: use bare raise to preserve the exact DatabaseError and attach order ID only in a structured log field.", "This preserves the cause but does not establish the useful domain-level exception contract requested at this boundary."),
           near("Suggestion: include repr(order) in the RuntimeError message so responders receive every available field.", "Embedding the whole order risks sensitive data exposure and still omits explicit typed chaining.")
         ],
         correctIndex: 3,
-        explanation: "The replacement omits the order and obscures the causal relationship.",
+        explanation: "Explicit translation gives callers the required domain type, adds the order ID, and retains the database failure as its cause.",
         principle: "Translate low-level exceptions at a layer boundary when callers need domain meaning, but keep the original exception as the cause. The resulting error should explain both what operation failed and why.",
         correctedCode: "try:\n    repository.save(order)\nexcept DatabaseError as error:\n    raise OrderSaveError(order.id) from error"
       }
@@ -655,7 +655,7 @@ export const REVIEW_LEVELS = [
         id: "tests-implementation",
         title: "Testing the wiring diagram",
         context: "Checkout must confirm an order and send one receipt.",
-        code: "def test_checkout(mocker, service):\n    save = mocker.patch.object(service, \"_save\")\n    email = mocker.patch.object(service, \"_email\")\n    service.checkout(CART)\n    save.assert_called_once_before(email)",
+        code: "def test_checkout(mocker, service):\n    save = mocker.patch.object(service, \"_save\")\n    email = mocker.patch.object(service, \"_email\")\n    service.checkout(CART)\n    save.assert_called_once()\n    email.assert_called_once()",
         question: "Why is this expensive to maintain?",
         hint: "Would a safe internal refactor break it?",
         answer: "Private-call assertions make refactoring fail the test. Assert a confirmed order and exactly one receipt instead.",
@@ -665,7 +665,7 @@ export const REVIEW_LEVELS = [
           near("Suggestion: assert that checkout returns a non-None value in addition to the existing private call assertions.", "A non-None value still does not prove a confirmed order, durable persistence, or exactly one receipt.")
         ],
         correctIndex: 2,
-        explanation: "The test couples to private methods and call order. A safe refactor can break it without a user-visible regression.",
+        explanation: "The test couples to private methods. A safe refactor can break it without a user-visible regression.",
         principle: "Tests should protect behavior that callers or users can observe, rather than one internal sequence of helper calls. Mock slow or external boundaries, but let harmless implementation details remain refactorable.",
         correctedCode: "def test_checkout(repo, outbox, service):\n    order = service.checkout(CART)\n    assert order.status == \"confirmed\"\n    assert repo.saved(order.id)\n    assert outbox.receipts_for(order.id) == 1"
       },
@@ -806,7 +806,7 @@ export const REVIEW_LEVELS = [
       distractors: [
           near("Major: use functools.reduce(operator.add, fragments, '') so concatenation happens in optimized library code rather than Python syntax.", "Reduce still performs repeated immutable concatenation and can rebuild the growing prefix on every step."),
         near("Major: concatenate batches of one thousand fragments and then concatenate those batch strings into the report.", "Batching reduces some copies but still repeatedly rebuilds the growing final string and adds unnecessary tuning."),
-        near("Suggestion: preallocate a string equal to the expected total size and assign each fragment into its target slice.", "Python strings are immutable and do not support in-place slice assignment, so this proposed optimization cannot implement the result.")
+        near("Suggestion: convert fragments to a tuple before the loop so immutable input lets += reuse the existing report buffer.", "Tuple input does not change string immutability; report is still rebuilt as it grows.")
       ],
       correctIndex: 2,
       explanation: "Concatenation can copy the growing prefix each time. Joining once is linear in output size.",
@@ -891,7 +891,7 @@ export const REVIEW_LEVELS = [
         code: "cache = {}\n\ndef search(query):\n    if query not in cache:\n        cache[query] = run_search(query)\n    return cache[query]",
         question: "What blocks approval?",
         hint: "What ever removes a key?",
-        answer: "The cache never removes entries, so memory grows forever. Add a size limit, eviction, and expiry.",
+        answer: "The cache retains every unique query forever, so memory grows with traffic. Use a measured size limit and eviction policy.",
         distractors: [
           near("Major: add a ten-minute TTL to every entry while allowing any number of new queries during that interval.", "Expiry limits retention duration but a traffic spike can still create millions of entries before any expire."),
           near("Major: clear the entire dictionary whenever it reaches ten thousand entries so memory has a hard ceiling.", "A hard clear bounds size but creates cache stampedes and discards hot entries; a measured eviction policy is safer."),
@@ -899,7 +899,7 @@ export const REVIEW_LEVELS = [
         ],
         correctIndex: 3,
         explanation: "Every unique query and result remains for process lifetime, so memory grows with traffic.",
-        principle: "A production cache needs a limit on retained entries and a rule for when old data becomes invalid. Without both eviction and invalidation, a cache can become an unbounded memory leak that also serves stale results.",
+        principle: "A production cache needs a retention bound based on entry count or weight. Without eviction, high-cardinality keys turn useful memoization into a process-lifetime memory leak.",
         correctedCode: "@lru_cache(maxsize=2_000)\ndef search(query):\n    return run_search(query)"
       }
     ],
@@ -999,7 +999,7 @@ export const REVIEW_LEVELS = [
         code: "async def fetch_all(urls):\n    tasks = [asyncio.create_task(fetch(url)) for url in urls]\n    return await asyncio.gather(*tasks)",
         question: "Which operational risk matters?",
         hint: "Count tasks before the first result.",
-        answer: "Creating 100,000 tasks breaks the 100-request limit. Use a semaphore or bounded workers.",
+        answer: "Creating every task at once exceeds dependency and task-memory limits. Schedule at most 100 URLs in each bounded batch.",
         distractors: [
           near("Major: consume results with asyncio.as_completed so completed requests release memory before the slowest request finishes.", "As_completed changes result consumption, but the list comprehension has already created all one hundred thousand tasks."),
           near("Major: pass return_exceptions=True to gather so one failed URL cannot cancel the remaining requests.", "Failure isolation may be useful, but it does not bound task creation, connections, or downstream concurrency."),
@@ -1008,7 +1008,7 @@ export const REVIEW_LEVELS = [
         correctIndex: 3,
         explanation: "The function can exceed memory, connection, and downstream limits immediately.",
         principle: "Concurrency limits should bound both active work and queued work. Creating an unbounded number of tasks can exhaust memory or overwhelm a dependency even when each individual operation is asynchronous.",
-        correctedCode: "async def fetch_all(urls):\n    semaphore = asyncio.Semaphore(100)\n    async def bounded(url):\n        async with semaphore:\n            return await fetch(url)\n    return await asyncio.gather(*(bounded(url) for url in urls))"
+        correctedCode: "async def fetch_all(urls):\n    results = []\n    for start in range(0, len(urls), 100):\n        batch = urls[start:start + 100]\n        results.extend(\n            await asyncio.gather(*(fetch(url) for url in batch))\n        )\n    return results"
       }
     ],
     bonus: {
@@ -1068,11 +1068,11 @@ export const REVIEW_LEVELS = [
       {
         id: "reliability-schema",
         title: "A breaking event rename",
-        context: "A producer and twelve consumers deploy independently.",
-        code: "event = {\n    \"order_id\": order.id,\n    \"customer_id\": order.customer.id,  # renamed\n}",
+        context: "The producer currently emits customerId; a new release renames it to customer_id, and twelve consumers deploy independently.",
+        code: "event = {\n    \"order_id\": order.id,\n    \"customer_id\": order.customer.id,  # customerId removed\n}",
         question: "What blocks immediate rollout?",
         hint: "Old consumers read the old field.",
-        answer: "Some consumers still read customerId when the producer renames it. Publish both fields, verify migration, then remove the old one.",
+        answer: "Removing customerId breaks lagging consumers. Publish both fields, verify every consumer migrated, then remove customerId.",
         distractors: [
           near("Major: register the renamed schema as incompatible so the schema registry blocks publication until every consumer owner acknowledges it.", "An acknowledgement gate documents risk but does not make old deployed binaries understand the new field during rollout."),
           near("Major: deploy consumers that read only customer_id first, wait one hour, and then switch the producer to the new field.", "This can still break any lagging, rolled-back, or unobserved consumer because the producer stops sending the old field immediately."),
@@ -1080,7 +1080,7 @@ export const REVIEW_LEVELS = [
         ],
         explanation: "An in-place rename breaks old consumers during mixed-version deployment.",
         principle: "When producers and consumers cannot deploy atomically, evolve their contract through a period that supports both versions. Add the new form first, migrate and observe consumers, and remove the old form only after verification.",
-        correctedCode: "event = {\n    \"order_id\": order.id,\n    \"customer\": order.customer.id,\n    \"customer_id\": order.customer.id,\n}"
+        correctedCode: "event = {\n    \"order_id\": order.id,\n    \"customerId\": order.customer.id,\n    \"customer_id\": order.customer.id,\n}"
       },
       {
         id: "reliability-payment",

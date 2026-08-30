@@ -1,5 +1,6 @@
 import { REVIEW_LEVELS } from "../levels.js";
 import { CURRICULUM_TESTS } from "../assessments.js";
+import { conceptArticleFor } from "../concept-articles.js";
 
 const header = [
   "Level",
@@ -25,11 +26,20 @@ const header = [
   "Option A Feedback",
   "Option B Feedback",
   "Option C Feedback",
-  "Option D Feedback"
+  "Option D Feedback",
+  "Read More Title",
+  "Read More Introduction",
+  "Read More Key Point 1",
+  "Read More Key Point 2",
+  "Read More Example Code",
+  "Read More Example Explanation",
+  "Read More Review Lens"
 ];
 
 function rowFor(level, question, type, questionId = question.id) {
   const correct = question.options.find((option) => option.id === question.correctOptionId);
+  const article = conceptArticleFor(question.id);
+  if (!article) throw new Error(`Missing Read More article for ${question.id}`);
   return [
     level.id,
     level.topic,
@@ -48,7 +58,14 @@ function rowFor(level, question, type, questionId = question.id) {
     question.principle,
     question.correctedCode,
     question.seconds,
-    ...question.options.map((option) => option.feedback)
+    ...question.options.map((option) => option.feedback),
+    article.title,
+    article.intro,
+    article.keyPoints[0],
+    article.keyPoints[1],
+    article.example.code,
+    article.example.explanation,
+    article.reviewLens
   ];
 }
 

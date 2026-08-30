@@ -221,6 +221,28 @@ test("eleven of fifteen passes while ten does not", () => {
   assert.equal(passing.passed, true);
   assert.equal(failing.percentage, 67);
   assert.equal(failing.passed, false);
+  assert.deepEqual(passing.questionIds, questionIds);
+  assert.equal(passing.answers[questionIds[0]], assessment.questions[0].correctOptionId);
+  assert.equal(passing.questionResults.length, 15);
+  assert.equal(passing.questionResults.filter((item) => item.isCorrect).length, 11);
+});
+
+test("assessment completion keeps every submitted answer reviewable in test history", () => {
+  const assessment = CURRICULUM_TESTS[0];
+  const questionIds = assessment.questions.slice(0, 15).map((question) => question.id);
+  const answers = Object.fromEntries(questionIds.map((questionId, index) => [
+    questionId,
+    index === 0
+      ? assessment.questions.find((question) => question.id === questionId).correctOptionId
+      : null
+  ]));
+  const result = gradeAssessment(assessment, questionIds, answers);
+  const progress = completeAssessment(freshProgress(), assessment, result);
+  const stored = progress.testAttempts[assessment.id][0];
+  assert.deepEqual(stored.questionIds, questionIds);
+  assert.deepEqual(stored.answers, answers);
+  assert.equal(stored.questionResults.length, 15);
+  assert.equal(stored.unanswered, 14);
 });
 
 test("understanding gates question progress and resumes at the next question", () => {

@@ -1,4 +1,4 @@
-const CACHE_NAME = "review-path-v10";
+const CACHE_NAME = "review-path-v12";
 const APP_SHELL = [
   "./",
   "./index.html",
@@ -6,6 +6,9 @@ const APP_SHELL = [
   "./app.js",
   "./logic.js",
   "./notifications.js",
+  "./concept-articles.js",
+  "./concept-articles-foundations.js",
+  "./concept-articles-advanced.js",
   "./levels.js",
   "./question-additions.js",
   "./assessments.js",

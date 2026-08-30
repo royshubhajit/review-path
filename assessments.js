@@ -242,15 +242,15 @@ const TEST_1_QUESTIONS = [
   },
   {
     id: "flow-loop-else", levelId: 3, title: "A loop else is treated like an if else",
-    context: "The alert should run only when no unhealthy server is found.",
+    context: "Every unhealthy server must be alerted; the all-healthy alert should run only when no unhealthy server exists.",
     code: "for server in servers:\n    if not server.healthy:\n        alert(server)\nelse:\n    alert('all healthy')",
     options: [
       "Add continue after alert(server) so the loop else knows an unhealthy server was handled.",
-      "Loop else depends on break; add one or track the aggregate result explicitly.",
+      "Loop else depends on break, not the inner condition. Track whether any unhealthy server was seen, then alert all healthy only when none were seen.",
       "Indent else beneath the if so it executes for each healthy server instead of after the loop.",
       "Replace for with while because only while loops support a reliable completion else branch."
     ], correctIndex: 1,
-    explanation: "Loop else is governed by break, not by whether the inner condition was ever true."
+    explanation: "The current else runs after normal loop exhaustion even when unhealthy servers were alerted. Explicit aggregate state preserves every unhealthy alert and suppresses the all-healthy message."
   },
   {
     id: "loops-remove-walking", levelId: 3, title: "Removing items while walking the same list",
@@ -472,16 +472,16 @@ const TEST_2_QUESTIONS = [
     explanation: "A blanket retry wastes time on permanent errors and can hide the cause after attempts are exhausted."
   },
   {
-    id: "errors-lost-cause", levelId: 5, title: "Boundary translation loses the original failure",
-    context: "Operators need the database cause while callers receive a domain-level error.",
+    id: "errors-lost-cause", levelId: 5, title: "The domain error lacks an explicit cause",
+    context: "Callers require OrderError, and error tooling requires the underlying DatabaseError through __cause__.",
     code: "try:\n    repository.save(order)\nexcept DatabaseError:\n    raise OrderError('save failed') from None",
     options: [
       "Expose the raw database message to callers so no information is lost at the API boundary.",
-      "Preserve exception chaining while adding order context so diagnostics retain the original cause.",
+      "Catch DatabaseError as error and raise OrderError('save failed') from error to establish the explicit cause.",
       "Catch Exception instead so every lower-level failure receives the same domain translation.",
       "Return OrderError as a value because returned errors keep more traceback detail than raised ones."
     ], correctIndex: 1,
-    explanation: "Suppressing the cause removes the traceback evidence needed to diagnose the repository failure."
+    explanation: "Using from None deliberately suppresses the database context; explicit chaining preserves the stable boundary error and makes the repository failure its cause."
   },
   {
     id: "tests-no-assertion", levelId: 6, title: "The test proves only that code runs",
@@ -530,7 +530,7 @@ const FINAL_TEST_QUESTIONS = [
       "The default argument is evaluated before get runs; check membership or use a lazy cache-loading API.",
       "Wrap load_remote in list so Python delays evaluation until cache.get consumes the default.",
       "Move the call to a module constant so the remote value is fetched only once per process.",
-      "Use cache[key] instead because indexing automatically calls the provided default expression lazily."
+      "Use cache.setdefault(key, load_remote(key)) because setdefault evaluates its fallback only when the key is absent."
     ], correctIndex: 0,
     explanation: "Python evaluates function arguments eagerly, so the remote call happens even when the cache contains a value."
   },
@@ -655,9 +655,9 @@ const FINAL_TEST_QUESTIONS = [
     explanation: "One happy example provides no evidence for the boundary and failure behavior promised by the parser."
   },
   {
-    id: "tests-private-calls", levelId: 6, title: "The test specifies private call order",
+    id: "tests-private-calls", levelId: 6, title: "The test specifies private calls",
     context: "A refactor combines the helpers while preserving the public result and database write.",
-    code: "mock_validate.assert_called_once()\nmock_transform.assert_called_once()\nassert service.handle(raw) == expected",
+    code: "result = service.handle(raw)\nmock_validate.assert_called_once()\nmock_transform.assert_called_once()\nassert result == expected",
     options: [
       "Assert observable output and required boundary effects instead of prescribing private choreography.",
       "Mock every additional helper so future refactors identify exactly which internal call changed.",
@@ -733,7 +733,7 @@ const FINAL_TEST_QUESTIONS = [
     options: [
       "Increase the lock timeout so each path has enough time to complete before reporting contention.",
       "Acquire both locks in one stable global order so concurrent paths cannot wait on each other cyclically.",
-      "Add a third global lock around transfer while retaining the opposing account lock order.",
+      "Acquire whichever account lock is currently available first, then wait for the other to reduce average contention.",
       "Retry path B after timeout because repeated attempts eventually eliminate every deadlock schedule."
     ], correctIndex: 1,
     explanation: "Opposite nested lock order permits each path to hold one lock while waiting forever for the other."
