@@ -1,4 +1,4 @@
-const CACHE_NAME = "review-path-v9";
+const CACHE_NAME = "review-path-v10";
 const APP_SHELL = [
   "./",
   "./index.html",

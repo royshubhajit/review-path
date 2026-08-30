@@ -23,6 +23,8 @@ An offline-first, single-user Python code-review PWA designed for three-minute p
 - First-attempt accuracy, top-five issue diagnosis, streaks, and lifetime stats
 - Coaching practice launched directly from a missed topic in Insights, with ten randomized drills
 - Local reminder module checks untouched topics at 9am, 4pm, and 10pm when the app is open (closed-app iPhone delivery requires a future push service)
+- Curriculum gates are shown inline in the home path after topics 3, 6, and 10, with the next required gate highlighted
+- Home reminders include a “Send test” action that verifies device notification permission without consuming a scheduled reminder slot
 - Checkpoints at Levels 3, 6, and 10, aligned with curriculum gates
 - Seven-day inactivity recovery from the last completed checkpoint
 - Local-only persistence with no API, account, or remote database

@@ -189,29 +189,51 @@ function scheduleNotificationCheck() {
 }
 
 async function enableNotifications() {
-  if (typeof Notification === "undefined") {
-    notificationNotice = "This browser does not support local notifications. The in-app reminder card will still show your daily status.";
-    render();
-    return;
-  }
-  if (Notification.permission === "denied") {
-    notificationNotice = "Notifications are blocked. Open Safari settings for Review Path and allow notifications, then return here.";
-    render();
-    return;
-  }
-  let permission = "default";
+  const permission = await requestNotificationPermission();
+  notificationNotice = notificationPermissionNotice(permission);
+  if (permission === "granted") scheduleNotificationCheck();
+  render();
+}
+
+async function requestNotificationPermission() {
+  const current = notificationPermission();
+  if (current === "unsupported" || current === "denied" || current === "granted") return current;
   try {
-    permission = await Notification.requestPermission();
+    return await Notification.requestPermission();
   } catch {
-    notificationNotice = "This device did not allow a notification prompt. You can keep using the in-app reminder card.";
+    return "error";
+  }
+}
+
+function notificationPermissionNotice(permission) {
+  if (permission === "unsupported") {
+    return "This browser does not support local notifications. The in-app reminder card will still show your daily status.";
+  }
+  if (permission === "denied") {
+    return "Notifications are blocked. Open Safari settings for Review Path and allow notifications, then return here.";
+  }
+  if (permission === "error") {
+    return "This device did not allow a notification prompt. You can keep using the in-app reminder card.";
+  }
+  if (permission !== "granted") return "Notifications stay off until you allow them from this device.";
+  return "Daily coach reminders are on for this device.";
+}
+
+async function sendTestNotification() {
+  const permission = await requestNotificationPermission();
+  if (permission !== "granted") {
+    notificationNotice = notificationPermissionNotice(permission);
     render();
     return;
   }
-  if (permission !== "granted") {
-    notificationNotice = "Notifications stay off until you allow them from this device.";
-  } else {
-    notificationNotice = "Daily coach reminders are on for this device.";
-    scheduleNotificationCheck();
+  try {
+    new Notification("Review Path test reminder", {
+      body: "This is a test notification. Scheduled coach reminders remain at 9am, 4pm, and 10pm.",
+      tag: "review-path-test"
+    });
+    notificationNotice = "Test notification sent. Scheduled reminder slots were not changed.";
+  } catch {
+    notificationNotice = "The test notification could not be shown on this device. The in-app reminder card is still available.";
   }
   render();
 }
@@ -342,11 +364,14 @@ function renderHome() {
 
       <section class="section-block">
         <div class="section-heading">
-          <div><p class="eyebrow">YOUR PATH</p><h2>Ten Python topics</h2></div>
-          <span>${completed}/10</span>
+          <div><p class="eyebrow">YOUR PATH</p><h2>Topics + curriculum tests</h2></div>
+          <span>${completed}/10 · ${completedTests}/3</span>
         </div>
         <div class="topic-list">
-          ${REVIEW_LEVELS.map((item) => renderTopicRow(item)).join("")}
+          ${REVIEW_LEVELS.map((item) => {
+            const assessment = testAfterLevel(item.id);
+            return renderTopicRow(item) + (assessment ? renderTestRow(assessment) : "");
+          }).join("")}
         </div>
       </section>
 
@@ -414,7 +439,10 @@ function renderNotificationModule() {
     <section class="reminder-card">
       <div class="reminder-icon" aria-hidden="true">◌</div>
       <div class="reminder-copy"><p class="eyebrow">COACH REMINDERS</p><h3>Keep one topic warm</h3><p>Checks at 9am, 4pm, and 10pm local time when a topic is still untouched today.</p><small>${status}</small></div>
-      <button class="reminder-action" data-action="enable-notifications">${permission === "granted" ? "On" : "Enable"}</button>
+      <div class="reminder-actions">
+        <button class="reminder-action" data-action="enable-notifications">${permission === "granted" ? "On" : "Enable"}</button>
+        <button class="reminder-test-action" data-action="test-notification">Send test</button>
+      </div>
     </section>
   `;
 }
@@ -443,6 +471,8 @@ function renderTestRow(assessment) {
   const passed = progress.passedTests.includes(assessment.id);
   const unlocked = isTestUnlocked(progress, assessment);
   const active = progress.activeTest?.testId === assessment.id;
+  const next = nextCurriculumStep();
+  const current = next.type === "test" && next.assessment.id === assessment.id;
   const attempts = progress.testAttempts[assessment.id] ?? [];
   const lastAttempt = attempts.at(-1);
   const passingAttempt = [...attempts].reverse().find((attempt) => attempt.passed);
@@ -450,13 +480,15 @@ function renderTestRow(assessment) {
     ? `Passed · ${passingAttempt?.percentage ?? 100}%`
     : active
       ? "In progress · timer running"
-      : lastAttempt
-        ? `Retry · last score ${lastAttempt.percentage}%`
+      : current
+        ? "Next step · 15 questions · 30m"
+        : lastAttempt
+          ? `Retry · last score ${lastAttempt.percentage}%`
         : unlocked
           ? "Unlocked · 15 questions"
           : `Complete topics 1–${assessment.afterLevel}`;
   return `
-    <button class="topic-row test-row ${passed ? "mastered" : active || unlocked ? "current" : ""}" data-assessment="${assessment.id}" ${
+    <button class="topic-row test-row ${passed ? "mastered" : current ? "current" : ""}" data-assessment="${assessment.id}" ${
       unlocked || passed || active ? "" : "disabled"
     }>
       <span class="topic-number">${passed ? "✓" : "T"}</span>
@@ -1018,6 +1050,7 @@ function bindInteractions() {
   app.querySelectorAll('[data-action="enable-notifications"]').forEach((element) => {
     element.addEventListener("click", enableNotifications);
   });
+  app.querySelector('[data-action="test-notification"]')?.addEventListener("click", sendTestNotification);
   app.querySelector('[data-action="start-test"]')?.addEventListener("click", startAssessment);
   app.querySelector('[data-action="test-prev"]')?.addEventListener("click", () => moveAssessmentQuestion((progress.activeTest?.currentIndex ?? 0) - 1));
   app.querySelector('[data-action="test-next"]')?.addEventListener("click", () => moveAssessmentQuestion((progress.activeTest?.currentIndex ?? 0) + 1));

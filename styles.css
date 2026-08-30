@@ -439,6 +439,10 @@ a:focus-visible {
   color: var(--lime);
 }
 
+.test-row.current .topic-progress {
+  color: var(--dark);
+}
+
 .topic-number {
   display: grid;
   width: 34px;
@@ -635,6 +639,24 @@ a:focus-visible {
   cursor: pointer;
   font-size: 10px;
   font-weight: 800;
+}
+
+.reminder-actions {
+  display: grid;
+  gap: 5px;
+  justify-items: stretch;
+}
+
+.reminder-test-action {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #66833c;
+  cursor: pointer;
+  font-size: 9px;
+  font-weight: 800;
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
 .reminder-notice > span {
