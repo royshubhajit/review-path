@@ -1,4 +1,5 @@
 import { REVIEW_LEVELS } from "../levels.js";
+import { CURRICULUM_TESTS } from "../assessments.js";
 
 const header = [
   "Level",
@@ -51,10 +52,20 @@ function rowFor(level, question, type) {
   ];
 }
 
-const rows = REVIEW_LEVELS.flatMap((level) => [
+const lessonRows = REVIEW_LEVELS.flatMap((level) => [
   ...level.questions.map((question) => rowFor(level, question, "Core")),
   rowFor(level, level.bonus, "Bonus")
 ]);
+
+const assessmentRows = CURRICULUM_TESTS.flatMap((assessment) =>
+  assessment.questions.map((question) => rowFor(
+    { id: question.levelId, topic: question.issue, difficulty: "Assessment" },
+    question,
+    assessment.title
+  ))
+);
+
+const rows = [...lessonRows, ...assessmentRows];
 
 process.stdout.write(
   JSON.stringify({
@@ -64,6 +75,8 @@ process.stdout.write(
       questions: rows.length,
       core: REVIEW_LEVELS.reduce((sum, level) => sum + level.questions.length, 0),
       bonus: REVIEW_LEVELS.length,
+      assessments: assessmentRows.length,
+      curriculumTests: CURRICULUM_TESTS.length,
       levels: REVIEW_LEVELS.length
     }
   })

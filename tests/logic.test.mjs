@@ -1,11 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { BONUS_QUESTIONS, REVIEW_LEVELS } from "../levels.js";
+import { ASSESSMENT_QUESTIONS, CURRICULUM_TESTS } from "../assessments.js";
 import {
   applyInactivityReset,
   completeBonus,
+  completeAssessment,
   completeLevel,
   freshProgress,
+  gradeAssessment,
+  isLevelUnlocked,
+  isTestUnlocked,
   levelQuestionProgress,
   nextQuestionIndex,
   progressStats,
@@ -13,7 +18,11 @@ import {
   questionKey,
   reconcileCurriculumProgress,
   recordFirstAttempt,
+  recordQuestionCompletion,
+  recordQuestionTry,
   scoreOption,
+  scoreForTries,
+  selectAssessmentQuestions,
   understandQuestion
 } from "../logic.js";
 
@@ -102,11 +111,90 @@ test("curated choices resist answer-position and answer-length guessing", () => 
   assert.ok(lengthRankCounts[0] < allQuestions.length / 2);
 });
 
-test("coach assistance deterministically changes a correct answer from 100 to 85", () => {
+test("try count is the only scoring input and repeated wrong options do not create a new try", () => {
   const question = REVIEW_LEVELS[0].questions[0];
   const correct = question.options.find((option) => option.id === question.correctOptionId);
   assert.equal(scoreOption(correct).final, 100);
-  assert.equal(scoreOption(correct, true).final, 85);
+  assert.equal(scoreOption(correct, true).final, 100);
+  assert.deepEqual([1, 2, 3, 4, 5].map(scoreForTries), [100, 75, 50, 25, 25]);
+
+  let progress = freshProgress();
+  const key = questionKey(1, question.id);
+  const wrong = question.options.find((option) => option.id !== question.correctOptionId);
+  progress = recordQuestionTry(progress, key, question.issue, wrong.id, false, false);
+  progress = recordQuestionTry(progress, key, question.issue, wrong.id, false, false);
+  assert.equal(progress.questionAttempts[key].tries, 1);
+  progress = recordQuestionTry(progress, key, question.issue, correct.id, true, false);
+  progress = recordQuestionCompletion(progress, key, question.issue, 2, scoreForTries(2), false);
+  assert.equal(progress.questionAttempts[key].score, 75);
+  assert.equal(progress.questionAttempts[key].isCorrect, false);
+  assert.equal(progress.questionAttempts[key].completed, true);
+});
+
+test("three cumulative assessments draw fifteen unseen questions and cover every included topic", () => {
+  assert.deepEqual(CURRICULUM_TESTS.map((assessment) => assessment.afterLevel), [3, 6, 10]);
+  assert.deepEqual(CURRICULUM_TESTS.map((assessment) => assessment.questions.length), [18, 18, 20]);
+  assert.equal(ASSESSMENT_QUESTIONS.length, 56);
+  assert.equal(new Set(ASSESSMENT_QUESTIONS.map((question) => question.id)).size, 56);
+
+  for (const assessment of CURRICULUM_TESTS) {
+    assert.equal(assessment.durationSeconds, 1800);
+    assert.equal(assessment.questionCount, 15);
+    assert.equal(assessment.passingPercentage, 70);
+    const selected = selectAssessmentQuestions(assessment, () => 0.37);
+    assert.equal(selected.length, 15);
+    assert.equal(new Set(selected.map((question) => question.id)).size, 15);
+    for (const levelId of assessment.coveredLevelIds) {
+      assert.ok(selected.some((question) => question.levelId === levelId));
+    }
+    for (const question of assessment.questions) {
+      assert.equal(question.options.length, 4);
+      assert.equal(question.options.filter((option) => option.id === question.correctOptionId).length, 1);
+      assert.equal(question.issue, REVIEW_LEVELS[question.levelId - 1].topic);
+      assert.ok(question.explanation.length > 30);
+    }
+  }
+  const longestCorrect = ASSESSMENT_QUESTIONS.filter((question) => {
+    const correct = question.options.find((option) => option.id === question.correctOptionId);
+    return correct.text.length === Math.max(...question.options.map((option) => option.text.length));
+  }).length;
+  assert.ok(longestCorrect < ASSESSMENT_QUESTIONS.length / 2);
+});
+
+test("tests unlock cumulatively and gate the next curriculum section", () => {
+  const [test1, test2, finalTest] = CURRICULUM_TESTS;
+  let progress = { ...freshProgress(), masteredLevels: [1, 2, 3] };
+  assert.equal(isTestUnlocked(progress, test1), true);
+  assert.equal(isTestUnlocked(progress, test2), false);
+  assert.equal(isLevelUnlocked(progress, 4), false);
+
+  progress = completeAssessment(progress, test1, {
+    correct: 11, total: 15, percentage: 73, passed: true, unanswered: 0, topicResults: []
+  });
+  assert.equal(isLevelUnlocked(progress, 4), true);
+  progress = { ...progress, masteredLevels: [1, 2, 3, 4, 5, 6] };
+  assert.equal(isTestUnlocked(progress, test2), true);
+  assert.equal(isLevelUnlocked(progress, 7), false);
+  assert.equal(isTestUnlocked(progress, finalTest), false);
+});
+
+test("eleven of fifteen passes while ten does not", () => {
+  const assessment = CURRICULUM_TESTS[0];
+  const questionIds = assessment.questions.slice(0, 15).map((question) => question.id);
+  const answersFor = (correctCount) => Object.fromEntries(
+    assessment.questions.slice(0, 15).map((question, index) => [
+      question.id,
+      index < correctCount
+        ? question.correctOptionId
+        : question.options.find((option) => option.id !== question.correctOptionId).id
+    ])
+  );
+  const passing = gradeAssessment(assessment, questionIds, answersFor(11));
+  const failing = gradeAssessment(assessment, questionIds, answersFor(10));
+  assert.equal(passing.percentage, 73);
+  assert.equal(passing.passed, true);
+  assert.equal(failing.percentage, 67);
+  assert.equal(failing.passed, false);
 });
 
 test("understanding gates question progress and resumes at the next question", () => {
@@ -170,18 +258,20 @@ test("seven inactive days return active mastery to the last checkpoint", () => {
     lifetimeCompletedLevels: [1, 2, 3, 4, 5, 6, 7, 8],
     understoodQuestions: [
       questionKey(5, "kept"),
-      questionKey(6, "removed"),
+      questionKey(6, "kept-too"),
       questionKey(8, "removed-too")
     ],
+    passedTests: ["test-1", "test-2"],
     currentStreak: 4,
     lastStudyDate: "2026-08-20"
   };
   const result = applyInactivityReset(progress, "2026-08-27");
   assert.equal(result.reset, true);
-  assert.equal(result.checkpoint, 5);
-  assert.equal(result.progress.currentLevel, 6);
-  assert.deepEqual(result.progress.masteredLevels, [1, 2, 3, 4, 5]);
-  assert.deepEqual(result.progress.understoodQuestions, [questionKey(5, "kept")]);
+  assert.equal(result.checkpoint, 6);
+  assert.equal(result.progress.currentLevel, 7);
+  assert.deepEqual(result.progress.masteredLevels, [1, 2, 3, 4, 5, 6]);
+  assert.deepEqual(result.progress.understoodQuestions, [questionKey(5, "kept"), questionKey(6, "kept-too")]);
+  assert.deepEqual(result.progress.passedTests, ["test-1", "test-2"]);
   assert.deepEqual(result.progress.lifetimeCompletedLevels, [1, 2, 3, 4, 5, 6, 7, 8]);
 });
 
@@ -214,6 +304,14 @@ test("first attempts remain immutable and drive top issue ranking", () => {
     38,
     false
   );
+  progress = recordQuestionCompletion(
+    progress,
+    questionKey(2, "naming-one"),
+    "Naming conventions",
+    2,
+    75,
+    false
+  );
   progress = recordFirstAttempt(
     progress,
     questionKey(2, "naming-one"),
@@ -222,12 +320,28 @@ test("first attempts remain immutable and drive top issue ranking", () => {
     100,
     false
   );
+  progress = recordQuestionCompletion(
+    progress,
+    questionKey(8, "space-one"),
+    "Space complexity",
+    2,
+    75,
+    false
+  );
   progress = recordFirstAttempt(
     progress,
     questionKey(8, "space-one"),
     "Space complexity",
     false,
     25,
+    false
+  );
+  progress = recordQuestionCompletion(
+    progress,
+    questionKey(8, "space-two"),
+    "Space complexity",
+    2,
+    75,
     false
   );
   progress = recordFirstAttempt(
@@ -253,6 +367,15 @@ test("bonus attempts and completion do not alter core accuracy or level mastery"
     "bonus-space",
     "Space complexity",
     true,
+    100,
+    false,
+    true
+  );
+  progress = recordQuestionCompletion(
+    progress,
+    "bonus-space",
+    "Space complexity",
+    1,
     100,
     false,
     true

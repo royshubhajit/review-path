@@ -1,10 +1,15 @@
 import { REVIEW_LEVELS, findBonusQuestion } from "./levels.js";
+import { CURRICULUM_TESTS, findCurriculumTest, testAfterLevel } from "./assessments.js";
 import {
   STORAGE_KEY,
   applyInactivityReset,
   completeBonus,
+  completeAssessment,
   completeLevel,
   freshProgress,
+  gradeAssessment,
+  isLevelUnlocked,
+  isTestUnlocked,
   lastCheckpointBefore,
   levelQuestionProgress,
   normalizeProgress,
@@ -13,8 +18,11 @@ import {
   questionKey,
   reconcileCurriculumProgress,
   recordAttempt,
-  recordFirstAttempt,
+  recordQuestionCompletion,
+  recordQuestionTry,
   scoreOption,
+  scoreForTries,
+  selectAssessmentQuestions,
   understandQuestion
 } from "./logic.js";
 
@@ -28,6 +36,10 @@ let activeQuestionIndex = 0;
 let activeQuestionOrder = [];
 let activeReviewReplay = false;
 let activeBonusQuestion = null;
+let activeAssessmentId = null;
+let assessmentPhase = "intro";
+let activeTestResult = null;
+let assessmentTimerId = null;
 let session = newSession();
 let resetNotice = null;
 let progress = loadProgress();
@@ -58,6 +70,27 @@ if (inactivityResult.reset) {
 }
 if (curriculumResult.changed || inactivityResult.reset) saveProgress();
 
+if (progress.activeTest) {
+  const resumedAssessment = findCurriculumTest(progress.activeTest.testId);
+  if (resumedAssessment) {
+    activeAssessmentId = resumedAssessment.id;
+    view = "test";
+    if (Date.now() >= progress.activeTest.expiresAt) {
+      activeTestResult = gradeAssessment(
+        resumedAssessment,
+        progress.activeTest.questionIds,
+        progress.activeTest.answers
+      );
+      activeTestResult.timedOut = true;
+      progress = completeAssessment(progress, resumedAssessment, activeTestResult);
+      assessmentPhase = "results";
+      saveProgress();
+    } else {
+      assessmentPhase = "running";
+    }
+  }
+}
+
 render();
 registerServiceWorker();
 
@@ -66,6 +99,7 @@ function newSession() {
     selectedId: null,
     selectedScore: null,
     usedHint: false,
+    attemptedOptionIds: [],
     explanation: false,
     expandedWrongIds: [],
     levelComplete: false,
@@ -95,7 +129,9 @@ function escapeHtml(value) {
 }
 
 function render() {
-  if (view === "learn") {
+  if (view === "test") {
+    app.innerHTML = renderAssessmentFlow();
+  } else if (view === "learn") {
     app.innerHTML = renderLearningFlow();
   } else if (view === "stats") {
     app.innerHTML = renderStats();
@@ -103,6 +139,7 @@ function render() {
     app.innerHTML = renderHome();
   }
   bindInteractions();
+  ensureAssessmentTimer();
 }
 
 function renderShell(content, activeView, hideNav = false) {
@@ -136,12 +173,30 @@ function navButton(target, label, icon, activeView) {
 function renderHome() {
   const stats = progressStats(progress, REVIEW_LEVELS);
   const completed = progress.masteredLevels.length;
-  const percentage = Math.round((completed / REVIEW_LEVELS.length) * 100);
-  const levelId = Math.min(progress.currentLevel, REVIEW_LEVELS.length);
-  const currentLevel = REVIEW_LEVELS[levelId - 1];
-  const allComplete = completed === REVIEW_LEVELS.length;
-  const questionCount = allComplete ? currentLevel.questions.length : levelQuestionProgress(progress, currentLevel);
+  const completedTests = progress.passedTests.length;
+  const percentage = Math.round(((completed + completedTests) / 13) * 100);
+  const step = nextCurriculumStep();
+  const allComplete = step.type === "complete";
+  const currentLevel = step.type === "level" ? step.level : REVIEW_LEVELS.at(-1);
+  const questionCount = step.type === "level" ? levelQuestionProgress(progress, currentLevel) : 0;
   const checkpoint = lastCheckpointBefore(progress.currentLevel);
+  const heroTitle = step.type === "test"
+    ? step.resume ? "Your timed test is running." : step.assessment.title + " is unlocked."
+    : allComplete
+      ? "Curriculum complete."
+      : "Level " + currentLevel.id + " is ready.";
+  const heroDetail = step.type === "test"
+    ? "15 questions · 30 minutes · 70% to pass"
+    : allComplete
+      ? "Ten topics and all three curriculum tests passed."
+      : escapeHtml(currentLevel.topic) + " · Question " + Math.min(questionCount + 1, currentLevel.questions.length) + " of " + currentLevel.questions.length;
+  const primaryAction = step.type === "test"
+    ? `<button class="primary-button continue-button" data-assessment="${step.assessment.id}">
+        <span>${step.resume ? "Resume timed test" : "Open " + escapeHtml(step.assessment.title)}</span><span aria-hidden="true">→</span>
+      </button>`
+    : `<button class="primary-button continue-button" data-level="${currentLevel.id}">
+        <span>${allComplete ? "Replay reliability" : questionCount ? "Continue this topic" : "Start this topic"}</span><span aria-hidden="true">→</span>
+      </button>`;
 
   return renderShell(
     `
@@ -156,16 +211,12 @@ function renderHome() {
 
       <section class="home-hero">
         <div class="hero-copy">
-          <p class="eyebrow">TODAY · ONE REVIEW UNDER 3 MIN</p>
-          <h1>${allComplete ? "Foundation set complete." : "Level " + levelId + " is ready."}</h1>
-          <p>${
-            allComplete
-              ? "Ten topics and " + TOTAL_CORE_QUESTIONS + " reviews complete. Keep sharp with bonus practice."
-              : escapeHtml(currentLevel.topic) + " · Question " + Math.min(questionCount + 1, currentLevel.questions.length) + " of " + currentLevel.questions.length
-          }</p>
+          <p class="eyebrow">${step.type === "test" ? "CURRICULUM CHECKPOINT" : "TODAY · ONE REVIEW UNDER 3 MIN"}</p>
+          <h1>${heroTitle}</h1>
+          <p>${heroDetail}</p>
         </div>
         <div class="progress-ring" style="--progress: ${percentage * 3.6}deg" aria-label="${percentage}% complete">
-          <span>${completed}</span><small>/ 10 topics</small>
+          <span>${completed + completedTests}</span><small>/ 13 milestones</small>
         </div>
       </section>
 
@@ -181,18 +232,18 @@ function renderHome() {
         ${metricCard("Checkpoint", checkpoint ? "L" + checkpoint : "Start", "protected")}
       </section>
 
-      <button class="primary-button continue-button" data-level="${levelId}">
-        <span>${allComplete ? "Replay reliability" : questionCount ? "Continue this topic" : "Start this topic"}</span>
-        <span aria-hidden="true">→</span>
-      </button>
+      ${primaryAction}
 
       <section class="section-block">
         <div class="section-heading">
-          <div><p class="eyebrow">YOUR PATH</p><h2>Ten Python review topics</h2></div>
-          <span>${completed}/10</span>
+          <div><p class="eyebrow">YOUR PATH</p><h2>Topics and cumulative tests</h2></div>
+          <span>${completed + completedTests}/13</span>
         </div>
         <div class="topic-list">
-          ${REVIEW_LEVELS.map((item) => renderTopicRow(item)).join("")}
+          ${REVIEW_LEVELS.map((item) => {
+            const assessment = testAfterLevel(item.id);
+            return renderTopicRow(item) + (assessment ? renderTestRow(assessment) : "");
+          }).join("")}
         </div>
       </section>
 
@@ -200,13 +251,29 @@ function renderHome() {
         <div class="coach-icon">?</div>
         <div>
           <p class="eyebrow">MASTERY MODEL</p>
-          <h3>Twelve reviews per topic</h3>
-          <p>Correct answers open a focused explanation. Tap I understand before moving forward.</p>
+          <h3>Scores reward earlier recognition</h3>
+          <p>Distinct tries score 100, 75, 50, then 25. Tests gate the next curriculum section.</p>
         </div>
       </section>
     `,
     "home"
   );
+}
+
+function nextCurriculumStep() {
+  if (progress.activeTest) {
+    const assessment = findCurriculumTest(progress.activeTest.testId);
+    if (assessment) return { type: "test", assessment, resume: true };
+  }
+  for (const assessment of CURRICULUM_TESTS) {
+    if (!progress.passedTests.includes(assessment.id) && isTestUnlocked(progress, assessment)) {
+      return { type: "test", assessment, resume: false };
+    }
+  }
+  const level = REVIEW_LEVELS.find(
+    (item) => !progress.masteredLevels.includes(item.id) && isLevelUnlocked(progress, item.id)
+  );
+  return level ? { type: "level", level } : { type: "complete" };
 }
 
 function metricCard(label, value, detail) {
@@ -215,9 +282,10 @@ function metricCard(label, value, detail) {
 
 function renderTopicRow(level) {
   const mastered = progress.masteredLevels.includes(level.id);
-  const unlocked = level.id <= progress.currentLevel || mastered;
+  const unlocked = isLevelUnlocked(progress, level.id) || mastered;
   const done = levelQuestionProgress(progress, level);
-  const current = level.id === Math.min(progress.currentLevel, REVIEW_LEVELS.length) && !mastered;
+  const next = nextCurriculumStep();
+  const current = next.type === "level" && next.level.id === level.id;
   return `
     <button class="topic-row ${mastered ? "mastered" : current ? "current" : ""}" data-level="${level.id}" ${
       unlocked ? "" : "disabled"
@@ -228,6 +296,33 @@ function renderTopicRow(level) {
         <small>${escapeHtml(level.description)}</small>
       </span>
       <span class="topic-progress">${mastered ? level.questions.length + "/" + level.questions.length : done + "/" + level.questions.length}</span>
+    </button>
+  `;
+}
+
+function renderTestRow(assessment) {
+  const passed = progress.passedTests.includes(assessment.id);
+  const unlocked = isTestUnlocked(progress, assessment);
+  const active = progress.activeTest?.testId === assessment.id;
+  const attempts = progress.testAttempts[assessment.id] ?? [];
+  const lastAttempt = attempts.at(-1);
+  const passingAttempt = [...attempts].reverse().find((attempt) => attempt.passed);
+  const label = passed
+    ? `Passed · ${passingAttempt?.percentage ?? 100}%`
+    : active
+      ? "In progress · timer running"
+      : lastAttempt
+        ? `Retry · last score ${lastAttempt.percentage}%`
+        : unlocked
+          ? "Unlocked · 15 questions"
+          : `Complete topics 1–${assessment.afterLevel}`;
+  return `
+    <button class="topic-row test-row ${passed ? "mastered" : active || unlocked ? "current" : ""}" data-assessment="${assessment.id}" ${
+      unlocked || passed || active ? "" : "disabled"
+    }>
+      <span class="topic-number">${passed ? "✓" : "T"}</span>
+      <span class="topic-copy"><strong>${escapeHtml(assessment.title)}</strong><small>${label}</small></span>
+      <span class="topic-progress">${passed ? "PASS" : "30m"}</span>
     </button>
   `;
 }
@@ -305,7 +400,7 @@ function renderQuestion() {
         </div>
         ${session.usedHint ? `<aside class="hint-card"><strong>Coach</strong><p>${escapeHtml(question.hint)}</p></aside>` : ""}
         <div class="answer-list">
-          ${question.options.map((option, index) => renderOption(option, index, selectedOption)).join("")}
+          ${question.options.map((option, index) => renderOption(option, index, selectedOption, session.attemptedOptionIds)).join("")}
         </div>
         ${selectedOption ? renderRetry(selectedOption) : ""}
       </section>
@@ -320,23 +415,25 @@ function renderQuestionDots(current, total) {
   </div>`;
 }
 
-function renderOption(option, index, selectedOption) {
+function renderOption(option, index, selectedOption, attemptedOptionIds) {
   const selected = selectedOption?.id === option.id;
+  const attempted = attemptedOptionIds.includes(option.id);
   return `
-    <button class="answer-option ${selected ? "incorrect" : ""}" data-option="${option.id}">
+    <button class="answer-option ${attempted ? "incorrect" : ""}" data-option="${option.id}" ${attempted ? "disabled" : ""}>
       <span class="option-key">${String.fromCharCode(65 + index)}</span>
       <span>${escapeHtml(option.text)}</span>
-      <span class="option-state" aria-hidden="true">${selected ? "×" : ""}</span>
+      <span class="option-state" aria-hidden="true">${attempted ? "×" : ""}</span>
     </button>
   `;
 }
 
 function renderRetry(option) {
-  const score = session.selectedScore;
+  const tries = session.attemptedOptionIds.length;
+  const nextScore = scoreForTries(tries + 1);
   return `
     <article class="feedback-card retry">
       <div class="feedback-title">
-        <div><p class="eyebrow">REVIEW AGAIN</p><h3>${score.final}/100 · Not the top risk</h3></div>
+        <div><p class="eyebrow">REVIEW AGAIN</p><h3>Try ${tries + 1} next · up to ${nextScore}/100</h3></div>
         <span>↻</span>
       </div>
       <p>${escapeHtml(option.feedback)} Try another answer; the explanation remains hidden until you identify the strongest review.</p>
@@ -383,8 +480,8 @@ function renderExplanation() {
       </section>
 
       <section class="answer-score-card">
-        <div><p>Deterministic score</p><strong>${score.final}/100</strong></div>
-        <span>${score.coachAssisted ? "Coach-assisted" : "Independent"}</span>
+        <div><p>Try-based score</p><strong>${score.final}/100</strong></div>
+        <span>${score.tries === 1 ? "First try" : score.tries + " tries"}${score.coachAssisted ? " · Coach used" : ""}</span>
       </section>
 
       <button class="primary-button understand-button" data-action="understand">
@@ -427,6 +524,8 @@ function renderWrongAnswerReviews(question) {
 
 function renderLevelComplete() {
   const level = REVIEW_LEVELS.find((item) => item.id === activeLevelId);
+  const assessment = testAfterLevel(level.id);
+  const needsAssessment = assessment && !progress.passedTests.includes(assessment.id);
   return renderShell(
     `
       <section class="coach-complete" role="dialog" aria-modal="true" aria-labelledby="coach-title">
@@ -466,7 +565,7 @@ function renderLevelComplete() {
         </div>
 
         <button class="primary-button coach-continue" data-action="next-topic">
-          <span>${level.id === REVIEW_LEVELS.length ? "Finish foundation set" : "Continue to " + REVIEW_LEVELS[level.id].topic}</span><span>→</span>
+          <span>${needsAssessment ? "Continue to " + assessment.title : level.id === REVIEW_LEVELS.length ? "Finish curriculum" : "Continue to " + REVIEW_LEVELS[level.id].topic}</span><span>→</span>
         </button>
       </section>
     `,
@@ -492,6 +591,160 @@ function renderBonusComplete() {
   );
 }
 
+function renderAssessmentFlow() {
+  const assessment = findCurriculumTest(activeAssessmentId);
+  if (!assessment) {
+    view = "home";
+    return renderHome();
+  }
+  if (assessmentPhase === "results" && activeTestResult) {
+    return renderAssessmentResults(assessment, activeTestResult);
+  }
+  if (assessmentPhase === "running" && progress.activeTest?.testId === assessment.id) {
+    return renderAssessmentQuestion(assessment, progress.activeTest);
+  }
+  return renderAssessmentIntro(assessment);
+}
+
+function renderAssessmentIntro(assessment) {
+  const topics = assessment.coveredLevelIds.map((levelId) => REVIEW_LEVELS[levelId - 1].topic);
+  const priorAttempts = progress.testAttempts[assessment.id] ?? [];
+  const lastAttempt = priorAttempts.at(-1);
+  return renderShell(
+    `
+      <header class="lesson-topbar">
+        <button class="icon-button" data-view="home" aria-label="Close test introduction">×</button>
+        <p class="eyebrow test-top-label">CURRICULUM GATE</p>
+        <span class="timer-pill">30:00</span>
+      </header>
+
+      <section class="test-intro-card">
+        <span class="test-lock">${progress.passedTests.includes(assessment.id) ? "✓" : "T"}</span>
+        <p class="eyebrow">${escapeHtml(assessment.title.toUpperCase())}</p>
+        <h1>${assessment.afterLevel === 10 ? "Prove full-path readiness." : `Prove topics 1–${assessment.afterLevel}.`}</h1>
+        <p>Fifteen unseen code reviews are drawn from a dedicated assessment bank. The timer starts only when you tap Begin test.</p>
+      </section>
+
+      <section class="test-rule-grid" aria-label="Test rules">
+        <article><strong>15</strong><span>questions</span></article>
+        <article><strong>30m</strong><span>time limit</span></article>
+        <article><strong>11/15</strong><span>minimum pass</span></article>
+      </section>
+
+      <section class="test-syllabus">
+        <p class="eyebrow">CUMULATIVE COVERAGE</p>
+        <div>${topics.map((topic, index) => `<span>${index + 1}. ${escapeHtml(topic)}</span>`).join("")}</div>
+      </section>
+
+      <section class="test-integrity-note">
+        <strong>One answer per question</strong>
+        <p>No Coach hints or correctness feedback appear during the test. You may move backward and change an answer before submitting.</p>
+      </section>
+
+      ${lastAttempt && !progress.passedTests.includes(assessment.id) ? `<p class="last-test-score">Last attempt: <strong>${lastAttempt.correct}/${lastAttempt.total} · ${lastAttempt.percentage}%</strong></p>` : ""}
+      <button class="primary-button test-start-button" data-action="start-test"><span>${priorAttempts.length ? "Start a new attempt" : "Begin test"}</span><span>→</span></button>
+    `,
+    "learn",
+    true
+  );
+}
+
+function renderAssessmentQuestion(assessment, activeTest) {
+  const questionId = activeTest.questionIds[activeTest.currentIndex];
+  const question = assessment.questions.find((item) => item.id === questionId);
+  if (!question) return renderAssessmentIntro(assessment);
+  const selectedId = activeTest.answers[question.id] ?? null;
+  const answeredCount = Object.keys(activeTest.answers).length;
+  const isLast = activeTest.currentIndex === activeTest.questionIds.length - 1;
+  return renderShell(
+    `
+      <header class="lesson-topbar test-running-topbar">
+        <button class="icon-button" data-view="home" aria-label="Leave test; timer continues">×</button>
+        <div class="lesson-progress" aria-label="Test progress"><span style="width:${((activeTest.currentIndex + 1) / activeTest.questionIds.length) * 100}%"></span></div>
+        <span class="timer-pill test-clock" data-test-timer>${formatDuration(activeTest.expiresAt - Date.now())}</span>
+      </header>
+
+      <section class="lesson-heading test-heading">
+        <p class="eyebrow">${escapeHtml(assessment.title.toUpperCase())} · ${activeTest.currentIndex + 1}/15</p>
+        <h1>${escapeHtml(question.title)}</h1>
+        <p>${escapeHtml(question.context)}</p>
+        ${renderTestDots(activeTest)}
+      </section>
+
+      <section class="code-card" aria-label="Python change to assess">
+        <div class="code-toolbar"><span><i class="dot red"></i><i class="dot amber"></i><i class="dot green"></i></span><strong>change.py</strong><span class="language-chip">PY</span></div>
+        <pre><code>${escapeHtml(question.code)}</code></pre>
+      </section>
+
+      <section class="review-panel test-review-panel">
+        <div class="question-row"><div><p class="eyebrow">YOUR REVIEW</p><h2>${escapeHtml(question.question)}</h2></div></div>
+        <div class="answer-list">
+          ${question.options.map((option, index) => `
+            <button class="answer-option test-option ${selectedId === option.id ? "selected" : ""}" data-test-option="${option.id}">
+              <span class="option-key">${String.fromCharCode(65 + index)}</span><span>${escapeHtml(option.text)}</span><span class="option-state">${selectedId === option.id ? "✓" : ""}</span>
+            </button>
+          `).join("")}
+        </div>
+      </section>
+
+      <footer class="test-controls">
+        <button class="secondary-button" data-action="test-prev" ${activeTest.currentIndex === 0 ? "disabled" : ""}>Back</button>
+        <button class="primary-button" data-action="${isLast ? "submit-test" : "test-next"}" ${selectedId ? "" : "disabled"}>
+          <span>${isLast ? `Submit ${answeredCount}/15` : "Next question"}</span><span>→</span>
+        </button>
+      </footer>
+      <p class="test-leave-note">The timer continues if you leave this screen.</p>
+    `,
+    "learn",
+    true
+  );
+}
+
+function renderTestDots(activeTest) {
+  return `<div class="test-dots" aria-label="${Object.keys(activeTest.answers).length} of 15 answered">${activeTest.questionIds.map((questionId, index) => {
+    const answered = Boolean(activeTest.answers[questionId]);
+    return `<button data-test-jump="${index}" class="${answered ? "answered" : ""} ${index === activeTest.currentIndex ? "active" : ""}" aria-label="Question ${index + 1}${answered ? ", answered" : ""}">${index + 1}</button>`;
+  }).join("")}</div>`;
+}
+
+function renderAssessmentResults(assessment, result) {
+  const nextLevel = REVIEW_LEVELS.find((level) => !progress.masteredLevels.includes(level.id) && isLevelUnlocked(progress, level.id));
+  return renderShell(
+    `
+      <section class="test-results ${result.passed ? "passed" : "failed"}">
+        <div class="finish-mark">${result.passed ? "✓" : result.percentage + "%"}</div>
+        <p class="eyebrow">${result.timedOut ? "TIME EXPIRED" : result.passed ? "CURRICULUM GATE PASSED" : "NOT PASSED YET"}</p>
+        <h1>${result.passed ? `${assessment.title} complete.` : "Review, strengthen, and try again."}</h1>
+        <p>${result.correct} of ${result.total} correct · ${result.percentage}%. ${result.passed ? "The next curriculum section is unlocked." : "You need at least 11 correct answers to advance."}</p>
+
+        <section class="result-score-grid">
+          <article><strong>${result.correct}</strong><span>correct</span></article>
+          <article><strong>${result.total - result.correct}</strong><span>missed</span></article>
+          <article><strong>${result.unanswered}</strong><span>unanswered</span></article>
+        </section>
+
+        <section class="test-topic-results">
+          <p class="eyebrow">TOPIC BREAKDOWN</p>
+          ${result.topicResults.map((topic) => `<div><span>${escapeHtml(topic.topic)}</span><strong>${topic.correct}/${topic.total}</strong></div>`).join("")}
+        </section>
+
+        ${result.passed
+          ? `<button class="primary-button" data-action="continue-after-test"><span>${nextLevel ? "Continue to " + escapeHtml(nextLevel.topic) : "Return to home"}</span><span>→</span></button>`
+          : `<button class="primary-button" data-action="retry-test"><span>Try a new question set</span><span>↻</span></button><button class="secondary-button" data-view="stats">Practice weak topics first</button>`}
+      </section>
+    `,
+    "learn",
+    true
+  );
+}
+
+function formatDuration(milliseconds) {
+  const totalSeconds = Math.max(0, Math.ceil(milliseconds / 1000));
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = String(totalSeconds % 60).padStart(2, "0");
+  return `${minutes}:${seconds}`;
+}
+
 function renderStats() {
   const stats = progressStats(progress, REVIEW_LEVELS);
   const understood = progress.understoodQuestions.length;
@@ -511,7 +764,7 @@ function renderStats() {
       <section class="metric-grid stats-grid">
         ${metricCard("Avg score", stats.averageScore, "out of 100")}
         ${metricCard("Attempts", progress.totalAttempts, "all choices")}
-        ${metricCard("Levels", progress.masteredLevels.length, "of 10 mastered")}
+        ${metricCard("Tests", progress.passedTests.length, "of 3 passed")}
       </section>
 
       <section class="section-block insight-section">
@@ -535,13 +788,13 @@ function renderStats() {
       </section>
 
       <section class="rubric-card">
-        <p class="eyebrow">DETERMINISTIC PROGRESS</p><h2>Your first instinct is the signal.</h2>
+        <p class="eyebrow">DETERMINISTIC PROGRESS</p><h2>Your score reflects how quickly you find the issue.</h2>
         <div class="signal-list">
-          <span><strong>1</strong> The first answer sets topic accuracy</span>
-          <span><strong>2</strong> Coach help is recorded separately</span>
-          <span><strong>3</strong> Bonus practice never erases a miss</span>
+          <span><strong>1</strong> First try scores 100; then 75, 50, and 25</span>
+          <span><strong>2</strong> Repeating the same wrong choice does not cost another try</span>
+          <span><strong>3</strong> Coach use is recorded but does not alter the try score</span>
         </div>
-        <p>There is no AI grading and repeating a question cannot rewrite the original diagnostic result.</p>
+        <p>First-try accuracy remains your diagnostic signal. There is no AI grading.</p>
       </section>
 
       <section class="data-card">
@@ -580,15 +833,21 @@ function bindInteractions() {
       event.preventDefault();
       const target = element.dataset.view;
       if (target === "learn") {
-        beginLevel(Math.min(progress.currentLevel, REVIEW_LEVELS.length));
+        const step = nextCurriculumStep();
+        if (step.type === "test") beginAssessment(step.assessment.id);
+        else beginLevel(step.type === "level" ? step.level.id : REVIEW_LEVELS.length);
         return;
       }
+      stopAssessmentTimer();
       view = target;
       render();
     });
   });
   app.querySelectorAll("[data-level]").forEach((element) => {
     element.addEventListener("click", () => beginLevel(Number(element.dataset.level)));
+  });
+  app.querySelectorAll("[data-assessment]").forEach((element) => {
+    element.addEventListener("click", () => beginAssessment(element.dataset.assessment));
   });
   app.querySelectorAll("[data-option]").forEach((element) => {
     element.addEventListener("click", () => answerQuestion(element.dataset.option));
@@ -599,10 +858,22 @@ function bindInteractions() {
   app.querySelectorAll("[data-practice-topic]").forEach((element) => {
     element.addEventListener("click", () => beginBonus(decodeURIComponent(element.dataset.practiceTopic)));
   });
+  app.querySelectorAll("[data-test-option]").forEach((element) => {
+    element.addEventListener("click", () => answerAssessmentQuestion(element.dataset.testOption));
+  });
+  app.querySelectorAll("[data-test-jump]").forEach((element) => {
+    element.addEventListener("click", () => moveAssessmentQuestion(Number(element.dataset.testJump)));
+  });
   app.querySelector('[data-action="hint"]')?.addEventListener("click", useCoach);
   app.querySelector('[data-action="understand"]')?.addEventListener("click", acknowledgeExplanation);
   app.querySelector('[data-action="next-topic"]')?.addEventListener("click", continueToNextTopic);
   app.querySelector('[data-action="bonus-again"]')?.addEventListener("click", () => beginBonus(activeBonusQuestion.issue));
+  app.querySelector('[data-action="start-test"]')?.addEventListener("click", startAssessment);
+  app.querySelector('[data-action="test-prev"]')?.addEventListener("click", () => moveAssessmentQuestion((progress.activeTest?.currentIndex ?? 0) - 1));
+  app.querySelector('[data-action="test-next"]')?.addEventListener("click", () => moveAssessmentQuestion((progress.activeTest?.currentIndex ?? 0) + 1));
+  app.querySelector('[data-action="submit-test"]')?.addEventListener("click", () => finishAssessment(false));
+  app.querySelector('[data-action="retry-test"]')?.addEventListener("click", startAssessment);
+  app.querySelector('[data-action="continue-after-test"]')?.addEventListener("click", continueAfterAssessment);
   app.querySelector('[data-action="dismiss-notice"]')?.addEventListener("click", () => {
     resetNotice = null;
     render();
@@ -615,11 +886,17 @@ function beginLevel(levelId) {
   activeBonusQuestion = null;
   activeLevelId = Math.max(1, Math.min(levelId, REVIEW_LEVELS.length));
   const level = REVIEW_LEVELS[activeLevelId - 1];
+  if (!progress.masteredLevels.includes(level.id) && !isLevelUnlocked(progress, level.id)) {
+    view = "home";
+    render();
+    return;
+  }
   const visitOrder = questionOrderForVisit(progress, level);
   activeQuestionOrder = visitOrder.questionIds;
   activeReviewReplay = visitOrder.replay;
   activeQuestionIndex = 0;
   session = newSession();
+  restoreActiveLessonAttempt();
   view = "learn";
   render();
   window.scrollTo({ top: 0, behavior: "instant" });
@@ -639,9 +916,135 @@ function beginBonus(issue) {
   mode = "bonus";
   activeBonusQuestion = bonus;
   session = newSession();
+  restoreActiveLessonAttempt();
   view = "learn";
   render();
   window.scrollTo({ top: 0, behavior: "instant" });
+}
+
+function beginAssessment(testId) {
+  const assessment = findCurriculumTest(testId);
+  if (!assessment || (!isTestUnlocked(progress, assessment) && !progress.passedTests.includes(testId))) return;
+  activeAssessmentId = assessment.id;
+  activeTestResult = null;
+  if (progress.activeTest?.testId === assessment.id) {
+    assessmentPhase = "running";
+    view = "test";
+    if (Date.now() >= progress.activeTest.expiresAt) finishAssessment(true);
+    else render();
+    return;
+  }
+  assessmentPhase = "intro";
+  view = "test";
+  render();
+  window.scrollTo({ top: 0, behavior: "instant" });
+}
+
+function startAssessment() {
+  const assessment = findCurriculumTest(activeAssessmentId);
+  if (!assessment || !isTestUnlocked(progress, assessment)) return;
+  const questions = selectAssessmentQuestions(assessment);
+  const startedAt = Date.now();
+  progress = {
+    ...progress,
+    activeTest: {
+      testId: assessment.id,
+      questionIds: questions.map((question) => question.id),
+      answers: {},
+      currentIndex: 0,
+      startedAt,
+      expiresAt: startedAt + assessment.durationSeconds * 1000
+    },
+    lastActiveAt: new Date(startedAt).toISOString()
+  };
+  activeTestResult = null;
+  assessmentPhase = "running";
+  saveProgress();
+  render();
+  window.scrollTo({ top: 0, behavior: "instant" });
+}
+
+function answerAssessmentQuestion(optionId) {
+  const assessment = findCurriculumTest(activeAssessmentId);
+  const activeTest = progress.activeTest;
+  if (!assessment || !activeTest || Date.now() >= activeTest.expiresAt) {
+    finishAssessment(true);
+    return;
+  }
+  const questionId = activeTest.questionIds[activeTest.currentIndex];
+  const question = assessment.questions.find((item) => item.id === questionId);
+  if (!question?.options.some((option) => option.id === optionId)) return;
+  progress = {
+    ...progress,
+    activeTest: {
+      ...activeTest,
+      answers: { ...activeTest.answers, [questionId]: optionId }
+    }
+  };
+  saveProgress();
+  render();
+}
+
+function moveAssessmentQuestion(index) {
+  const activeTest = progress.activeTest;
+  if (!activeTest) return;
+  const nextIndex = Math.max(0, Math.min(index, activeTest.questionIds.length - 1));
+  progress = { ...progress, activeTest: { ...activeTest, currentIndex: nextIndex } };
+  saveProgress();
+  render();
+  window.scrollTo({ top: 0, behavior: "instant" });
+}
+
+function finishAssessment(timedOut) {
+  const assessment = findCurriculumTest(activeAssessmentId);
+  const activeTest = progress.activeTest;
+  if (!assessment || !activeTest) return;
+  if (!timedOut && Object.keys(activeTest.answers).length < activeTest.questionIds.length) return;
+  const result = gradeAssessment(assessment, activeTest.questionIds, activeTest.answers);
+  result.timedOut = timedOut;
+  activeTestResult = result;
+  progress = completeAssessment(progress, assessment, result);
+  assessmentPhase = "results";
+  stopAssessmentTimer();
+  saveProgress();
+  if (result.passed) celebrate();
+  render();
+  window.scrollTo({ top: 0, behavior: "smooth" });
+}
+
+function continueAfterAssessment() {
+  activeTestResult = null;
+  const step = nextCurriculumStep();
+  if (step.type === "level") beginLevel(step.level.id);
+  else {
+    view = "home";
+    render();
+  }
+}
+
+function ensureAssessmentTimer() {
+  if (view !== "test" || assessmentPhase !== "running" || !progress.activeTest) {
+    stopAssessmentTimer();
+    return;
+  }
+  if (assessmentTimerId) return;
+  assessmentTimerId = window.setInterval(() => {
+    const activeTest = progress.activeTest;
+    if (!activeTest) {
+      stopAssessmentTimer();
+      return;
+    }
+    const remaining = activeTest.expiresAt - Date.now();
+    const timer = app.querySelector("[data-test-timer]");
+    if (timer) timer.textContent = formatDuration(remaining);
+    if (remaining <= 0) finishAssessment(true);
+  }, 1000);
+}
+
+function stopAssessmentTimer() {
+  if (!assessmentTimerId) return;
+  window.clearInterval(assessmentTimerId);
+  assessmentTimerId = null;
 }
 
 function useCoach() {
@@ -649,30 +1052,52 @@ function useCoach() {
   render();
 }
 
+function restoreActiveLessonAttempt() {
+  const context = activeContext();
+  const isBonus = mode === "bonus";
+  const key = isBonus ? context.question.id : questionKey(context.level.id, context.question.id);
+  const attempt = (isBonus ? progress.bonusAttempts : progress.questionAttempts)[key];
+  if (!attempt || attempt.completed) return;
+  session.attemptedOptionIds = [...(attempt.attemptedOptionIds ?? [])];
+  session.selectedId = session.attemptedOptionIds.at(-1) ?? null;
+  session.usedHint = Boolean(attempt.usedHint);
+}
+
 function answerQuestion(optionId) {
   if (session.explanation) return;
   const { level, question } = activeContext();
   const option = question.options.find((item) => item.id === optionId);
-  if (!option) return;
+  if (!option || session.attemptedOptionIds.includes(optionId)) return;
   const isCorrect = option.id === question.correctOptionId;
-  const result = scoreOption(option, session.usedHint);
+  const tries = session.attemptedOptionIds.length + 1;
+  const result = scoreOption(option, session.usedHint, tries);
   const isBonus = mode === "bonus";
   const key = isBonus ? question.id : questionKey(level.id, question.id);
 
   progress = recordAttempt(progress);
-  progress = recordFirstAttempt(
+  progress = recordQuestionTry(
     progress,
     key,
     question.issue,
+    optionId,
     isCorrect,
-    result.final,
     session.usedHint,
     isBonus
   );
+  session.attemptedOptionIds = [...session.attemptedOptionIds, optionId];
   session.selectedId = optionId;
   session.selectedScore = result;
 
   if (isCorrect) {
+    progress = recordQuestionCompletion(
+      progress,
+      key,
+      question.issue,
+      tries,
+      result.final,
+      session.usedHint,
+      isBonus
+    );
     session.explanation = true;
     if (session.usedHint && !progress.hintQuestions.includes(key)) {
       progress.hintQuestions = [...progress.hintQuestions, key];
@@ -712,12 +1137,18 @@ function acknowledgeExplanation() {
 
   activeQuestionIndex += 1;
   session = newSession();
+  restoreActiveLessonAttempt();
   saveProgress();
   render();
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
 
 function continueToNextTopic() {
+  const assessment = testAfterLevel(activeLevelId);
+  if (assessment && !progress.passedTests.includes(assessment.id)) {
+    beginAssessment(assessment.id);
+    return;
+  }
   if (activeLevelId >= REVIEW_LEVELS.length) {
     view = "home";
     session = newSession();
