@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { BONUS_QUESTIONS, REVIEW_LEVELS } from "../levels.js";
+import { BONUS_QUESTIONS, PRACTICE_QUESTIONS, REVIEW_LEVELS } from "../levels.js";
 import { ASSESSMENT_QUESTIONS, CURRICULUM_TESTS } from "../assessments.js";
 import {
   applyInactivityReset,
@@ -18,18 +18,32 @@ import {
   questionKey,
   reconcileCurriculumProgress,
   recordFirstAttempt,
+  recordTopicActivity,
   recordQuestionCompletion,
   recordQuestionTry,
   scoreOption,
   scoreForTries,
   selectAssessmentQuestions,
+  topicScore,
   understandQuestion
 } from "../logic.js";
+import {
+  NOTIFICATION_SLOTS,
+  freshNotificationState,
+  localDateKey as notificationDateKey,
+  markNotificationSent,
+  missingTopics,
+  notificationSlotsDue,
+  reminderCopy,
+  resetNotificationBadge
+} from "../notifications.js";
 
 test("ten named topics contain one hundred twenty core questions and ten bonus drills", () => {
   assert.equal(REVIEW_LEVELS.length, 10);
   assert.equal(REVIEW_LEVELS.reduce((sum, level) => sum + level.questions.length, 0), 120);
   assert.equal(BONUS_QUESTIONS.length, 10);
+  assert.equal(PRACTICE_QUESTIONS.length, 100);
+  assert.equal(new Set(PRACTICE_QUESTIONS.map((question) => question.id)).size, 100);
   const allQuestionIds = REVIEW_LEVELS.flatMap((level) => [
     ...level.questions.map((question) => question.id),
     level.bonus.id
@@ -39,6 +53,7 @@ test("ten named topics contain one hundred twenty core questions and ten bonus d
   assert.ok(REVIEW_LEVELS.some((level) => level.topic === "Space complexity"));
   for (const level of REVIEW_LEVELS) {
     assert.equal(level.questions.length, 12);
+    assert.equal(level.practiceQuestions.length, 10);
     assert.equal(level.coach.thumbRules.length, 3);
     assert.ok(level.coach.message.length > 60);
     assert.ok(level.coach.identify.length > 60);
@@ -116,7 +131,7 @@ test("try count is the only scoring input and repeated wrong options do not crea
   const correct = question.options.find((option) => option.id === question.correctOptionId);
   assert.equal(scoreOption(correct).final, 100);
   assert.equal(scoreOption(correct, true).final, 100);
-  assert.deepEqual([1, 2, 3, 4, 5].map(scoreForTries), [100, 75, 50, 25, 25]);
+  assert.deepEqual([1, 2, 3, 4, 5].map(scoreForTries), [100, 50, 25, 0, 0]);
 
   let progress = freshProgress();
   const key = questionKey(1, question.id);
@@ -126,9 +141,20 @@ test("try count is the only scoring input and repeated wrong options do not crea
   assert.equal(progress.questionAttempts[key].tries, 1);
   progress = recordQuestionTry(progress, key, question.issue, correct.id, true, false);
   progress = recordQuestionCompletion(progress, key, question.issue, 2, scoreForTries(2), false);
-  assert.equal(progress.questionAttempts[key].score, 75);
+  assert.equal(progress.questionAttempts[key].score, 50);
   assert.equal(progress.questionAttempts[key].isCorrect, false);
   assert.equal(progress.questionAttempts[key].completed, true);
+});
+
+test("topic cards expose an average score out of one hundred", () => {
+  const level = REVIEW_LEVELS[0];
+  const first = level.questions[0];
+  const second = level.questions[1];
+  let progress = freshProgress();
+  assert.deepEqual(topicScore(progress, level), { score: 0, attempted: 0, total: 12 });
+  progress = recordQuestionCompletion(progress, questionKey(1, first.id), level.topic, 1, 100, false);
+  progress = recordQuestionCompletion(progress, questionKey(1, second.id), level.topic, 2, 50, false);
+  assert.deepEqual(topicScore(progress, level), { score: 75, attempted: 2, total: 12 });
 });
 
 test("three cumulative assessments draw fifteen unseen questions and cover every included topic", () => {
@@ -386,4 +412,24 @@ test("bonus attempts and completion do not alter core accuracy or level mastery"
   assert.equal(stats.accuracy, 0);
   assert.deepEqual(progress.masteredLevels, []);
   assert.deepEqual(progress.bonusCompletions, ["bonus-space"]);
+});
+
+test("reminders are due only for untouched topics and each daily slot is sent once", () => {
+  const today = new Date(2026, 7, 30, 9, 15);
+  const progress = {
+    ...freshProgress(),
+    topicActivity: { "Python basics": notificationDateKey(today) }
+  };
+  const missing = missingTopics(progress, REVIEW_LEVELS, notificationDateKey(today));
+  assert.equal(missing.length, 9);
+  assert.ok(!missing.includes("Python basics"));
+  const state = freshNotificationState();
+  assert.deepEqual(notificationSlotsDue(state, today).map((slot) => slot.id), ["morning"]);
+  const sent = markNotificationSent(state, "morning", today);
+  assert.deepEqual(notificationSlotsDue(sent, new Date(2026, 7, 30, 16, 15)).map((slot) => slot.id), ["afternoon"]);
+  assert.equal(sent.badgeCount, 1);
+  assert.equal(resetNotificationBadge(sent, today).badgeCount, 0);
+  assert.equal(reminderCopy(["Loops and boundaries"]).body.includes("Loops and boundaries"), true);
+  assert.equal(NOTIFICATION_SLOTS.length, 3);
+  assert.equal(recordTopicActivity(freshProgress(), "Python basics", notificationDateKey(today)).topicActivity["Python basics"], notificationDateKey(today));
 });

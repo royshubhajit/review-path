@@ -5,7 +5,7 @@ An offline-first, single-user Python code-review PWA designed for three-minute p
 ## What is included
 
 - Ten named Python topics with twelve curated reviews each
-- Ten additional topic-specific bonus drills
+- Ten-question coaching practice sets for every topic (nine core reviews plus one dedicated drill)
 - Four plausible choices per question, each with question-specific near-miss feedback
 - Plain-language choices without review-severity shorthand
 - Balanced correct-answer positions and answer lengths to prevent guessing shortcuts
@@ -14,14 +14,15 @@ An offline-first, single-user Python code-review PWA designed for three-minute p
 - Dedicated answer explanations gated by an `I understand` action
 - A clickable explanation for every incorrect alternative after the right answer is found
 - A fresh randomized order for unfinished questions whenever a topic is reopened
-- Try-based lesson scoring: 100, 75, 50, or 25 from the first through fourth distinct choice
+- Try-based lesson scoring: 100, 50, 25, or 0 from the first through fourth distinct choice
 - Three cumulative 30-minute curriculum tests after topics 3, 6, and 10
 - Fifteen randomly selected unseen assessment questions with 70% required to advance
 - Resumable in-progress tests whose timer continues from the original start time
 - Two-sentence reusable principles that explain both the rule and when it matters
 - A full-screen topic Coach debrief with thumb rules and spot/fix guidance
 - First-attempt accuracy, top-five issue diagnosis, streaks, and lifetime stats
-- Bonus practice launched directly from a missed topic in Insights
+- Coaching practice launched directly from a missed topic in Insights, with ten randomized drills
+- Local reminder module checks untouched topics at 9am, 4pm, and 10pm when the app is open (closed-app iPhone delivery requires a future push service)
 - Checkpoints at Levels 3, 6, and 10, aligned with curriculum gates
 - Seven-day inactivity recovery from the last completed checkpoint
 - Local-only persistence with no API, account, or remote database
@@ -41,4 +42,4 @@ Then open `http://localhost:4173`.
 npm test
 ```
 
-Progress is stored in browser `localStorage` under `review-path-progress-v2`.
+Progress is stored in browser `localStorage` under `review-path-progress-v2`; reminder slots use `review-path-notifications-v1`.

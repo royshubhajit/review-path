@@ -1,7 +1,7 @@
 export const STORAGE_KEY = "review-path-progress-v2";
 export const INACTIVITY_DAYS = 7;
 export const CHECKPOINTS = [3, 6, 10];
-export const TRY_SCORES = [100, 75, 50, 25];
+export const TRY_SCORES = [100, 50, 25, 0];
 
 const TEST_LEVELS = {
   "test-1": 3,
@@ -24,6 +24,7 @@ export function freshProgress() {
     lifetimePassedTests: [],
     testAttempts: {},
     activeTest: null,
+    topicActivity: {},
     currentStreak: 0,
     longestStreak: 0,
     lastStudyDate: null,
@@ -53,6 +54,19 @@ export function scoreOption(option, usedHint = false, tries = 1) {
 export function scoreForTries(tries) {
   const normalized = Math.max(1, Math.min(Number(tries) || 1, TRY_SCORES.length));
   return TRY_SCORES[normalized - 1];
+}
+
+export function topicScore(progress, level) {
+  const prefix = String(level.id) + "::";
+  const attempts = Object.entries(progress.questionAttempts).filter(
+    ([key, attempt]) => key.startsWith(prefix) && attempt.completed
+  );
+  const total = attempts.reduce((sum, [, attempt]) => sum + (Number(attempt.score) || 0), 0);
+  return {
+    score: attempts.length ? Math.round(total / attempts.length) : 0,
+    attempted: attempts.length,
+    total: level.questions.length
+  };
 }
 
 export function localDateKey(date = new Date()) {
@@ -109,6 +123,17 @@ export function recordAttempt(progress) {
   return {
     ...progress,
     totalAttempts: progress.totalAttempts + 1,
+    lastActiveAt: new Date().toISOString()
+  };
+}
+
+export function recordTopicActivity(progress, topic, dateKey = localDateKey()) {
+  return {
+    ...progress,
+    topicActivity: {
+      ...(progress.topicActivity ?? {}),
+      [topic]: dateKey
+    },
     lastActiveAt: new Date().toISOString()
   };
 }
@@ -459,6 +484,9 @@ export function normalizeProgress(value) {
     activeTest: value.activeTest && typeof value.activeTest === "object"
       ? value.activeTest
       : null,
+    topicActivity: value.topicActivity && typeof value.topicActivity === "object"
+      ? value.topicActivity
+      : {},
     questionAttempts: normalizeAttempts(value.questionAttempts),
     bonusAttempts: normalizeAttempts(value.bonusAttempts, true)
   };

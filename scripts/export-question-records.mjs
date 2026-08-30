@@ -28,14 +28,14 @@ const header = [
   "Option D Feedback"
 ];
 
-function rowFor(level, question, type) {
+function rowFor(level, question, type, questionId = question.id) {
   const correct = question.options.find((option) => option.id === question.correctOptionId);
   return [
     level.id,
     level.topic,
     level.difficulty,
     type,
-    question.id,
+    questionId,
     question.title,
     question.context,
     question.code,
@@ -57,6 +57,15 @@ const lessonRows = REVIEW_LEVELS.flatMap((level) => [
   rowFor(level, level.bonus, "Bonus")
 ]);
 
+const practiceRows = REVIEW_LEVELS.flatMap((level) =>
+  level.practiceQuestions.map((question) => rowFor(
+    level,
+    question,
+    "Practice",
+    `practice-${question.id}`
+  ))
+);
+
 const assessmentRows = CURRICULUM_TESTS.flatMap((assessment) =>
   assessment.questions.map((question) => rowFor(
     { id: question.levelId, topic: question.issue, difficulty: "Assessment" },
@@ -65,7 +74,7 @@ const assessmentRows = CURRICULUM_TESTS.flatMap((assessment) =>
   ))
 );
 
-const rows = [...lessonRows, ...assessmentRows];
+const rows = [...lessonRows, ...practiceRows, ...assessmentRows];
 
 process.stdout.write(
   JSON.stringify({
@@ -75,6 +84,7 @@ process.stdout.write(
       questions: rows.length,
       core: REVIEW_LEVELS.reduce((sum, level) => sum + level.questions.length, 0),
       bonus: REVIEW_LEVELS.length,
+      practice: practiceRows.length,
       assessments: assessmentRows.length,
       curriculumTests: CURRICULUM_TESTS.length,
       levels: REVIEW_LEVELS.length

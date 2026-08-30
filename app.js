@@ -1,5 +1,16 @@
-import { REVIEW_LEVELS, findBonusQuestion } from "./levels.js";
+import { REVIEW_LEVELS, findPracticeQuestions } from "./levels.js";
 import { CURRICULUM_TESTS, findCurriculumTest, testAfterLevel } from "./assessments.js";
+import {
+  NOTIFICATION_STORAGE_KEY,
+  freshNotificationState,
+  markNotificationSent,
+  missingTopics,
+  normalizeNotificationState,
+  notificationSlotsDue,
+  pruneNotificationState,
+  reminderCopy,
+  resetNotificationBadge
+} from "./notifications.js";
 import {
   STORAGE_KEY,
   applyInactivityReset,
@@ -10,8 +21,8 @@ import {
   gradeAssessment,
   isLevelUnlocked,
   isTestUnlocked,
-  lastCheckpointBefore,
   levelQuestionProgress,
+  recordTopicActivity,
   normalizeProgress,
   progressStats,
   questionOrderForVisit,
@@ -23,6 +34,7 @@ import {
   scoreOption,
   scoreForTries,
   selectAssessmentQuestions,
+  topicScore,
   understandQuestion
 } from "./logic.js";
 
@@ -36,6 +48,8 @@ let activeQuestionIndex = 0;
 let activeQuestionOrder = [];
 let activeReviewReplay = false;
 let activeBonusQuestion = null;
+let activePracticeQuestions = [];
+let activePracticeIndex = 0;
 let activeAssessmentId = null;
 let assessmentPhase = "intro";
 let activeTestResult = null;
@@ -43,6 +57,9 @@ let assessmentTimerId = null;
 let session = newSession();
 let resetNotice = null;
 let progress = loadProgress();
+let notificationState = loadNotificationState();
+let notificationNotice = null;
+let notificationTimerId = null;
 const TOTAL_CORE_QUESTIONS = REVIEW_LEVELS.reduce(
   (total, level) => total + level.questions.length,
   0
@@ -91,8 +108,19 @@ if (progress.activeTest) {
   }
 }
 
+notificationState = resetNotificationBadge(pruneNotificationState(notificationState));
+saveNotificationState();
 render();
 registerServiceWorker();
+scheduleNotificationCheck();
+notificationTimerId = window.setInterval(scheduleNotificationCheck, 30_000);
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) return;
+  notificationState = resetNotificationBadge(notificationState);
+  saveNotificationState();
+  scheduleNotificationCheck();
+  render();
+});
 
 function newSession() {
   return {
@@ -117,6 +145,75 @@ function loadProgress() {
 
 function saveProgress() {
   localStorage.setItem(STORAGE_KEY, JSON.stringify(progress));
+}
+
+function loadNotificationState() {
+  try {
+    return normalizeNotificationState(JSON.parse(localStorage.getItem(NOTIFICATION_STORAGE_KEY)));
+  } catch {
+    return freshNotificationState();
+  }
+}
+
+function saveNotificationState() {
+  localStorage.setItem(NOTIFICATION_STORAGE_KEY, JSON.stringify(notificationState));
+}
+
+function notificationPermission() {
+  return typeof Notification === "undefined" ? "unsupported" : Notification.permission;
+}
+
+function scheduleNotificationCheck() {
+  const topics = missingTopics(progress, REVIEW_LEVELS);
+  if (!topics.length) return;
+  const now = new Date();
+  let changed = false;
+  for (const slot of notificationSlotsDue(notificationState, now)) {
+    const copy = reminderCopy(topics);
+    notificationState = markNotificationSent(notificationState, slot.id, now);
+    changed = true;
+    if (notificationPermission() === "granted") {
+      try {
+        new Notification(copy.title, { body: copy.body, tag: `review-path-${slot.id}` });
+      } catch {
+        // Notification construction can fail in an installed browser context;
+        // the in-app badge remains the reliable fallback.
+      }
+    }
+  }
+  if (changed) {
+    notificationState = pruneNotificationState(notificationState, now);
+    saveNotificationState();
+    if (view === "home") render();
+  }
+}
+
+async function enableNotifications() {
+  if (typeof Notification === "undefined") {
+    notificationNotice = "This browser does not support local notifications. The in-app reminder card will still show your daily status.";
+    render();
+    return;
+  }
+  if (Notification.permission === "denied") {
+    notificationNotice = "Notifications are blocked. Open Safari settings for Review Path and allow notifications, then return here.";
+    render();
+    return;
+  }
+  let permission = "default";
+  try {
+    permission = await Notification.requestPermission();
+  } catch {
+    notificationNotice = "This device did not allow a notification prompt. You can keep using the in-app reminder card.";
+    render();
+    return;
+  }
+  if (permission !== "granted") {
+    notificationNotice = "Notifications stay off until you allow them from this device.";
+  } else {
+    notificationNotice = "Daily coach reminders are on for this device.";
+    scheduleNotificationCheck();
+  }
+  render();
 }
 
 function escapeHtml(value) {
@@ -179,9 +276,8 @@ function renderHome() {
   const allComplete = step.type === "complete";
   const currentLevel = step.type === "level" ? step.level : REVIEW_LEVELS.at(-1);
   const questionCount = step.type === "level" ? levelQuestionProgress(progress, currentLevel) : 0;
-  const checkpoint = lastCheckpointBefore(progress.currentLevel);
   const heroTitle = step.type === "test"
-    ? step.resume ? "Your timed test is running." : step.assessment.title + " is unlocked."
+    ? step.resume ? "Your timed test is running." : "A curriculum gate is ready."
     : allComplete
       ? "Curriculum complete."
       : "Level " + currentLevel.id + " is ready.";
@@ -192,7 +288,7 @@ function renderHome() {
       : escapeHtml(currentLevel.topic) + " · Question " + Math.min(questionCount + 1, currentLevel.questions.length) + " of " + currentLevel.questions.length;
   const primaryAction = step.type === "test"
     ? `<button class="primary-button continue-button" data-assessment="${step.assessment.id}">
-        <span>${step.resume ? "Resume timed test" : "Open " + escapeHtml(step.assessment.title)}</span><span aria-hidden="true">→</span>
+        <span>${step.resume ? "Resume timed test" : "Start curriculum gate"}</span><span aria-hidden="true">→</span>
       </button>`
     : `<button class="primary-button continue-button" data-level="${currentLevel.id}">
         <span>${allComplete ? "Replay reliability" : questionCount ? "Continue this topic" : "Start this topic"}</span><span aria-hidden="true">→</span>
@@ -204,8 +300,11 @@ function renderHome() {
         <a class="brand" href="#" data-view="home" aria-label="Review Path home">
           <span class="brand-mark">&lt;/&gt;</span><span>Review Path</span>
         </a>
-        <div class="streak-pill" aria-label="${progress.currentStreak} day streak">
-          <span aria-hidden="true">◆</span> ${progress.currentStreak} day
+        <div class="home-actions">
+          <div class="streak-pill" aria-label="${progress.currentStreak} day streak">
+            <span aria-hidden="true">◆</span> ${progress.currentStreak} day
+          </div>
+          ${notificationButton()}
         </div>
       </header>
 
@@ -225,34 +324,40 @@ function renderHome() {
           ? `<aside class="notice-card"><span>↻</span><p>${escapeHtml(resetNotice)}</p><button data-action="dismiss-notice" aria-label="Dismiss">×</button></aside>`
           : ""
       }
+      ${
+        notificationNotice
+          ? `<aside class="notice-card reminder-notice"><span>◌</span><p>${escapeHtml(notificationNotice)}</p><button data-action="dismiss-notification-notice" aria-label="Dismiss">×</button></aside>`
+          : ""
+      }
 
       <section class="metric-grid" aria-label="Current statistics">
         ${metricCard("First-try", stats.accuracy + "%", "accuracy")}
         ${metricCard("Best streak", progress.longestStreak + "d", "consistency")}
-        ${metricCard("Checkpoint", checkpoint ? "L" + checkpoint : "Start", "protected")}
+        <article class="metric-card score-metric">
+          <p>Score</p><strong>${stats.averageScore}/100</strong><span>${escapeHtml(practiceMessage(stats.averageScore, stats.attempted))}</span>
+        </article>
       </section>
 
       ${primaryAction}
 
       <section class="section-block">
         <div class="section-heading">
-          <div><p class="eyebrow">YOUR PATH</p><h2>Topics and cumulative tests</h2></div>
-          <span>${completed + completedTests}/13</span>
+          <div><p class="eyebrow">YOUR PATH</p><h2>Ten Python topics</h2></div>
+          <span>${completed}/10</span>
         </div>
         <div class="topic-list">
-          ${REVIEW_LEVELS.map((item) => {
-            const assessment = testAfterLevel(item.id);
-            return renderTopicRow(item) + (assessment ? renderTestRow(assessment) : "");
-          }).join("")}
+          ${REVIEW_LEVELS.map((item) => renderTopicRow(item)).join("")}
         </div>
       </section>
+
+      ${renderNotificationModule()}
 
       <section class="coach-card">
         <div class="coach-icon">?</div>
         <div>
           <p class="eyebrow">MASTERY MODEL</p>
           <h3>Scores reward earlier recognition</h3>
-          <p>Distinct tries score 100, 75, 50, then 25. Tests gate the next curriculum section.</p>
+          <p>Distinct tries score 100, 50, 25, then 0. Tests gate the next curriculum section.</p>
         </div>
       </section>
     `,
@@ -280,10 +385,44 @@ function metricCard(label, value, detail) {
   return `<article class="metric-card"><p>${label}</p><strong>${value}</strong><span>${detail}</span></article>`;
 }
 
+function practiceMessage(score, attempted) {
+  if (!attempted) return "Start with one coached review";
+  if (score >= 90) return "Sharp signal · keep it warm";
+  if (score >= 70) return "Good base · revisit one weak topic";
+  if (score >= 40) return "Build recognition with coaching";
+  return "Use a practice set to rebuild the basics";
+}
+
+function notificationButton() {
+  const permission = notificationPermission();
+  const label = permission === "granted" ? "Reminders on" : "Daily reminders";
+  return `<button class="notification-button" data-action="enable-notifications" aria-label="${label}">
+    <span aria-hidden="true">◌</span>${notificationState.badgeCount ? `<b>${notificationState.badgeCount}</b>` : ""}
+  </button>`;
+}
+
+function renderNotificationModule() {
+  const permission = notificationPermission();
+  const status = permission === "granted"
+    ? "On for this device"
+    : permission === "denied"
+      ? "Blocked · enable in Safari settings"
+      : permission === "unsupported"
+        ? "Not supported in this browser"
+        : "Tap to enable on this device";
+  return `
+    <section class="reminder-card">
+      <div class="reminder-icon" aria-hidden="true">◌</div>
+      <div class="reminder-copy"><p class="eyebrow">COACH REMINDERS</p><h3>Keep one topic warm</h3><p>Checks at 9am, 4pm, and 10pm local time when a topic is still untouched today.</p><small>${status}</small></div>
+      <button class="reminder-action" data-action="enable-notifications">${permission === "granted" ? "On" : "Enable"}</button>
+    </section>
+  `;
+}
+
 function renderTopicRow(level) {
   const mastered = progress.masteredLevels.includes(level.id);
   const unlocked = isLevelUnlocked(progress, level.id) || mastered;
-  const done = levelQuestionProgress(progress, level);
+  const score = topicScore(progress, level);
   const next = nextCurriculumStep();
   const current = next.type === "level" && next.level.id === level.id;
   return `
@@ -293,9 +432,9 @@ function renderTopicRow(level) {
       <span class="topic-number">${mastered ? "✓" : level.id}</span>
       <span class="topic-copy">
         <strong>${escapeHtml(level.topic)}</strong>
-        <small>${escapeHtml(level.description)}</small>
+        <small>${escapeHtml(level.description)} · ${score.attempted}/${score.total} reviewed</small>
       </span>
-      <span class="topic-progress">${mastered ? level.questions.length + "/" + level.questions.length : done + "/" + level.questions.length}</span>
+      <span class="topic-progress" aria-label="${score.score} out of 100 average score">${score.score}/100</span>
     </button>
   `;
 }
@@ -336,7 +475,13 @@ function renderLearningFlow() {
 
 function activeContext() {
   if (mode === "bonus") {
-    return { level: null, question: activeBonusQuestion, questionIndex: 0, total: 1 };
+    const question = activePracticeQuestions[activePracticeIndex] ?? activeBonusQuestion;
+    return {
+      level: null,
+      question,
+      questionIndex: activePracticeIndex,
+      total: activePracticeQuestions.length || 1
+    };
   }
   const level = REVIEW_LEVELS.find((item) => item.id === activeLevelId) ?? REVIEW_LEVELS[0];
   const questionId = activeQuestionOrder[activeQuestionIndex] ?? level.questions[0].id;
@@ -354,7 +499,7 @@ function renderQuestion() {
   const selectedOption = question.options.find((option) => option.id === session.selectedId);
   const isBonus = mode === "bonus";
   const progressPercent = isBonus
-    ? 100
+    ? ((questionIndex + 1) / total) * 100
     : ((REVIEW_LEVELS.slice(0, level.id - 1).reduce(
         (sum, item) => sum + item.questions.length,
         0
@@ -373,12 +518,12 @@ function renderQuestion() {
       <section class="lesson-heading">
         <p class="eyebrow">${
           isBonus
-            ? "BONUS DRILL · " + escapeHtml(question.issue.toUpperCase())
+          ? "COACHING PRACTICE · " + escapeHtml(question.issue.toUpperCase()) + " · " + (questionIndex + 1) + "/" + total
             : "LEVEL " + level.id + " · " + escapeHtml(level.topic.toUpperCase()) + " · " + (questionIndex + 1) + "/" + total
         }</p>
         <h1>${escapeHtml(question.title)}</h1>
         <p>${escapeHtml(question.context)}</p>
-        ${isBonus ? "" : renderQuestionDots(questionIndex, total)}
+        ${renderQuestionDots(questionIndex, total)}
       </section>
 
       <section class="code-card" aria-label="Python change to review">
@@ -399,6 +544,7 @@ function renderQuestion() {
           }
         </div>
         ${session.usedHint ? `<aside class="hint-card"><strong>Coach</strong><p>${escapeHtml(question.hint)}</p></aside>` : ""}
+        ${isBonus ? `<aside class="practice-coach-tip"><strong>Coach mode</strong><p>Pause on the contract, predict the failure, then choose the smallest safe review.</p></aside>` : ""}
         <div class="answer-list">
           ${question.options.map((option, index) => renderOption(option, index, selectedOption, session.attemptedOptionIds)).join("")}
         </div>
@@ -450,13 +596,13 @@ function renderExplanation() {
     `
       <header class="lesson-topbar">
         <button class="icon-button" data-view="${isBonus ? "stats" : "home"}" aria-label="Close explanation">×</button>
-        <div class="lesson-progress"><span style="width: ${isBonus ? 100 : ((questionIndex + 1) / total) * 100}%"></span></div>
+        <div class="lesson-progress"><span style="width: ${((questionIndex + 1) / total) * 100}%"></span></div>
         <span class="answer-status">✓ Right</span>
       </header>
 
       <section class="answer-hero">
         <div class="answer-check">✓</div>
-        <p class="eyebrow">${isBonus ? "BONUS ANSWER" : escapeHtml(level.topic.toUpperCase()) + " · " + (questionIndex + 1) + "/" + total}</p>
+        <p class="eyebrow">${isBonus ? "COACHING PRACTICE · " + escapeHtml(question.issue.toUpperCase()) + " · " + (questionIndex + 1) + "/" + total : escapeHtml(level.topic.toUpperCase()) + " · " + (questionIndex + 1) + "/" + total}</p>
         <h1>Why this is right</h1>
         <p>${escapeHtml(question.explanation)}</p>
       </section>
@@ -579,11 +725,11 @@ function renderBonusComplete() {
     `
       <section class="finish-state level-finish">
         <div class="finish-mark bonus-mark">+</div>
-        <p class="eyebrow">BONUS PRACTICE COMPLETE</p>
-        <h1>${escapeHtml(activeBonusQuestion.issue)} reinforced.</h1>
-        <p>This drill does not change path progress or your streak. It is here to turn a missed issue into a stronger review instinct.</p>
+        <p class="eyebrow">COACHING PRACTICE COMPLETE</p>
+        <h1>${escapeHtml(activeBonusQuestion?.issue ?? "Topic")} reinforced.</h1>
+        <p>${activePracticeQuestions.length} coached reviews completed. Practice sets do not change path mastery or your streak; they turn a missed issue into a stronger review instinct.</p>
         <button class="primary-button" data-view="stats"><span>Back to Insights</span><span>→</span></button>
-        <button class="secondary-button" data-action="bonus-again">Practice again</button>
+        <button class="secondary-button" data-action="bonus-again">Run this set again</button>
       </section>
     `,
     "learn",
@@ -774,13 +920,13 @@ function renderStats() {
         ${
           stats.topIssues.length
             ? `<div class="issue-list">${stats.topIssues.map((issue, index) => renderIssueCard(issue, index)).join("")}</div>`
-            : `<div class="empty-state"><span>✓</span><h3>No missed topics yet</h3><p>Wrong first attempts will appear here. Bonus drills are available below anytime.</p></div>`
+            : `<div class="empty-state"><span>✓</span><h3>No missed topics yet</h3><p>Wrong first attempts will appear here. Ten-question coaching sets are available below anytime.</p></div>`
         }
       </section>
 
       <section class="section-block insight-section">
         <div class="section-heading">
-          <div><p class="eyebrow">BONUS MATERIAL</p><h2>More practice by topic</h2></div>
+          <div><p class="eyebrow">COACHING PRACTICE</p><h2>Ten drills by topic</h2></div>
         </div>
         <div class="bonus-list">
           ${REVIEW_LEVELS.map((level) => renderBonusRow(level)).join("")}
@@ -790,7 +936,7 @@ function renderStats() {
       <section class="rubric-card">
         <p class="eyebrow">DETERMINISTIC PROGRESS</p><h2>Your score reflects how quickly you find the issue.</h2>
         <div class="signal-list">
-          <span><strong>1</strong> First try scores 100; then 75, 50, and 25</span>
+          <span><strong>1</strong> First try scores 100; then 50, 25, and 0</span>
           <span><strong>2</strong> Repeating the same wrong choice does not cost another try</span>
           <span><strong>3</strong> Coach use is recorded but does not alter the try score</span>
         </div>
@@ -817,12 +963,13 @@ function renderIssueCard(issue, index) {
 }
 
 function renderBonusRow(level) {
-  const completed = progress.bonusCompletions.includes(level.bonus.id);
+  const practice = level.practiceQuestions ?? [level.bonus];
+  const completed = practice.filter((question) => progress.bonusCompletions.includes(question.id)).length;
   return `
     <button class="bonus-row" data-practice-topic="${encodeURIComponent(level.topic)}">
-      <span class="bonus-icon">${completed ? "✓" : "+"}</span>
-      <span><strong>${escapeHtml(level.topic)}</strong><small>${completed ? "Completed · practice again" : "One extra review"}</small></span>
-      <i>→</i>
+      <span class="bonus-icon">${completed === practice.length ? "✓" : "+"}</span>
+      <span><strong>${escapeHtml(level.topic)}</strong><small>${completed}/${practice.length} coached reviews · practice again anytime</small></span>
+      <span class="bonus-progress">${completed}/${practice.length}</span>
     </button>
   `;
 }
@@ -856,7 +1003,7 @@ function bindInteractions() {
     element.addEventListener("click", () => toggleWrongExplanation(element.dataset.wrongOption));
   });
   app.querySelectorAll("[data-practice-topic]").forEach((element) => {
-    element.addEventListener("click", () => beginBonus(decodeURIComponent(element.dataset.practiceTopic)));
+    element.addEventListener("click", () => beginPractice(decodeURIComponent(element.dataset.practiceTopic)));
   });
   app.querySelectorAll("[data-test-option]").forEach((element) => {
     element.addEventListener("click", () => answerAssessmentQuestion(element.dataset.testOption));
@@ -867,7 +1014,10 @@ function bindInteractions() {
   app.querySelector('[data-action="hint"]')?.addEventListener("click", useCoach);
   app.querySelector('[data-action="understand"]')?.addEventListener("click", acknowledgeExplanation);
   app.querySelector('[data-action="next-topic"]')?.addEventListener("click", continueToNextTopic);
-  app.querySelector('[data-action="bonus-again"]')?.addEventListener("click", () => beginBonus(activeBonusQuestion.issue));
+  app.querySelector('[data-action="bonus-again"]')?.addEventListener("click", () => beginPractice(activeBonusQuestion.issue));
+  app.querySelectorAll('[data-action="enable-notifications"]').forEach((element) => {
+    element.addEventListener("click", enableNotifications);
+  });
   app.querySelector('[data-action="start-test"]')?.addEventListener("click", startAssessment);
   app.querySelector('[data-action="test-prev"]')?.addEventListener("click", () => moveAssessmentQuestion((progress.activeTest?.currentIndex ?? 0) - 1));
   app.querySelector('[data-action="test-next"]')?.addEventListener("click", () => moveAssessmentQuestion((progress.activeTest?.currentIndex ?? 0) + 1));
@@ -878,12 +1028,18 @@ function bindInteractions() {
     resetNotice = null;
     render();
   });
+  app.querySelector('[data-action="dismiss-notification-notice"]')?.addEventListener("click", () => {
+    notificationNotice = null;
+    render();
+  });
   app.querySelector('[data-action="reset-progress"]')?.addEventListener("click", resetAllProgress);
 }
 
 function beginLevel(levelId) {
   mode = "main";
   activeBonusQuestion = null;
+  activePracticeQuestions = [];
+  activePracticeIndex = 0;
   activeLevelId = Math.max(1, Math.min(levelId, REVIEW_LEVELS.length));
   const level = REVIEW_LEVELS[activeLevelId - 1];
   if (!progress.masteredLevels.includes(level.id) && !isLevelUnlocked(progress, level.id)) {
@@ -910,16 +1066,27 @@ function toggleWrongExplanation(optionId) {
   render();
 }
 
-function beginBonus(issue) {
-  const bonus = findBonusQuestion(issue);
-  if (!bonus) return;
+function beginPractice(issue) {
+  const practice = findPracticeQuestions(issue);
+  if (!practice.length) return;
   mode = "bonus";
-  activeBonusQuestion = bonus;
+  activePracticeQuestions = shuffleItems(practice);
+  activePracticeIndex = 0;
+  activeBonusQuestion = activePracticeQuestions[0];
   session = newSession();
   restoreActiveLessonAttempt();
   view = "learn";
   render();
   window.scrollTo({ top: 0, behavior: "instant" });
+}
+
+function shuffleItems(items) {
+  const shuffled = [...items];
+  for (let index = shuffled.length - 1; index > 0; index -= 1) {
+    const swapIndex = Math.floor(Math.random() * (index + 1));
+    [shuffled[index], shuffled[swapIndex]] = [shuffled[swapIndex], shuffled[index]];
+  }
+  return shuffled;
 }
 
 function beginAssessment(testId) {
@@ -974,6 +1141,7 @@ function answerAssessmentQuestion(optionId) {
   const questionId = activeTest.questionIds[activeTest.currentIndex];
   const question = assessment.questions.find((item) => item.id === questionId);
   if (!question?.options.some((option) => option.id === optionId)) return;
+  progress = recordTopicActivity(progress, question.issue);
   progress = {
     ...progress,
     activeTest: {
@@ -1075,6 +1243,7 @@ function answerQuestion(optionId) {
   const key = isBonus ? question.id : questionKey(level.id, question.id);
 
   progress = recordAttempt(progress);
+  progress = recordTopicActivity(progress, question.issue);
   progress = recordQuestionTry(
     progress,
     key,
@@ -1112,11 +1281,21 @@ function acknowledgeExplanation() {
   const { level, question, questionIndex, total } = activeContext();
   if (mode === "bonus") {
     progress = completeBonus(progress, question.id);
+    if (activePracticeIndex >= activePracticeQuestions.length - 1) {
+      session = newSession();
+      session.bonusComplete = true;
+      saveProgress();
+      celebrate();
+      render();
+      return;
+    }
+    activePracticeIndex += 1;
+    activeBonusQuestion = activePracticeQuestions[activePracticeIndex];
     session = newSession();
-    session.bonusComplete = true;
+    restoreActiveLessonAttempt();
     saveProgress();
-    celebrate();
     render();
+    window.scrollTo({ top: 0, behavior: "smooth" });
     return;
   }
 
@@ -1159,11 +1338,14 @@ function continueToNextTopic() {
 }
 
 function resetAllProgress() {
-  const confirmed = window.confirm("Reset all learning and bonus progress on this device? This cannot be undone.");
+  const confirmed = window.confirm("Reset all learning and coaching practice progress on this device? This cannot be undone.");
   if (!confirmed) return;
   progress = freshProgress();
+  notificationState = resetNotificationBadge(freshNotificationState());
   resetNotice = null;
+  notificationNotice = null;
   saveProgress();
+  saveNotificationState();
   view = "home";
   render();
 }

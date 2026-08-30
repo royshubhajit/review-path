@@ -45,12 +45,17 @@ function plainChoice(text) {
 }
 
 function level(value) {
+  const coreQuestions = [...value.questions, ...(QUESTION_ADDITIONS[value.id] ?? [])].map((item) =>
+    question(value.topic, item)
+  );
+  const bonusQuestion = question(value.topic, value.bonus);
   return {
     ...value,
-    questions: [...value.questions, ...(QUESTION_ADDITIONS[value.id] ?? [])].map((item) =>
-      question(value.topic, item)
-    ),
-    bonus: question(value.topic, value.bonus)
+    questions: coreQuestions,
+    bonus: bonusQuestion,
+    // Nine core reviews plus one dedicated drill keep practice coaching-rich
+    // without changing curriculum mastery or assessment eligibility.
+    practiceQuestions: [...coreQuestions.slice(0, 9), bonusQuestion]
   };
 }
 
@@ -1134,7 +1139,12 @@ export const REVIEW_LEVELS = [
 ];
 
 export const BONUS_QUESTIONS = REVIEW_LEVELS.map((item) => item.bonus);
+export const PRACTICE_QUESTIONS = REVIEW_LEVELS.flatMap((item) => item.practiceQuestions);
 
 export function findBonusQuestion(issue) {
   return BONUS_QUESTIONS.find((item) => item.issue === issue) ?? null;
+}
+
+export function findPracticeQuestions(issue) {
+  return REVIEW_LEVELS.find((item) => item.topic === issue)?.practiceQuestions ?? [];
 }
