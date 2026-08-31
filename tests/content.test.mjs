@@ -41,3 +41,22 @@ test("Read More articles stay crisp, concrete, and structurally complete", () =>
     assert.doesNotMatch(JSON.stringify(article), /lorem ipsum|TODO|placeholder/i);
   }
 });
+
+test("the displayed concept guide teaches each review end to end", () => {
+  for (const question of UNIQUE_QUESTIONS) {
+    const article = conceptArticleFor(question.id);
+    const displayedWordCount = [
+      article.title,
+      article.intro,
+      ...article.keyPoints,
+      question.context,
+      question.explanation,
+      article.example.explanation,
+      question.answer,
+      article.reviewLens,
+      question.principle
+    ].join(" ").trim().split(/\s+/).length;
+    assert.ok(displayedWordCount >= 125, `${question.id} needs a fuller end-to-end guide`);
+    assert.ok(displayedWordCount <= 260, `${question.id} should remain readable on a phone`);
+  }
+});

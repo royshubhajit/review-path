@@ -53,7 +53,7 @@ function makeQuestion(testId, raw) {
     title: raw.title,
     context: raw.context,
     code: raw.code,
-    question: raw.question ?? "Which review comment best identifies the primary risk?",
+    question: raw.question ?? "Which review comment should be prioritized before approval?",
     hint: "Assessment questions do not provide coach hints.",
     options: raw.options.map((text, index) => ({
       id: String.fromCharCode(97 + index),
@@ -94,7 +94,7 @@ const TEST_1_QUESTIONS = [
       "Convert the configured value to float before using or so numeric zero is preserved correctly.",
       "Use setdefault so the sixty-second fallback is written into the shared configuration object."
     ], correctIndex: 0,
-    explanation: "Boolean fallback replaces every falsy value, including the explicitly meaningful zero."
+    explanation: "Treat this as a correctness blocker because or collapses the supported zero sentinel with absence, silently re-enabling a timer and changing cancellation behavior. Test explicitly for None, preserve zero, and cover missing, zero, and positive values; review the no-timeout policy separately from this semantic bug."
   },
   {
     id: "basics-runtime-string", levelId: 1, title: "A runtime string compared by identity",
@@ -106,7 +106,7 @@ const TEST_1_QUESTIONS = [
       "Use equality because equal runtime strings are not guaranteed to be the same object.",
       "Replace the literal with a module constant so identity comparison is stable across requests."
     ], correctIndex: 2,
-    explanation: "Identity is about the exact object, while this contract depends on equal text values."
+    explanation: "This is a correctness defect at the request boundary: identity depends on object reuse, so equal JSON text can be rejected differently across runtimes or executions. Compare with ==, normalize only if the API contract permits it, and add a non-interned runtime-string case that would expose the bug."
   },
   {
     id: "basics-default-list", levelId: 1, title: "Request data leaks through a mutable default",
@@ -118,7 +118,7 @@ const TEST_1_QUESTIONS = [
       "Clear entries before append so the shared list behaves like a new collection for each call.",
       "The default list is shared across calls; use None and create a new list inside the function."
     ], correctIndex: 3,
-    explanation: "Default argument objects are created once, so mutations survive into later calls."
+    explanation: "Block this in request-handling code because the default list is allocated once and can leak one request's audit entries into another. Use None and allocate call-owned state, define ownership when a caller supplies entries, and prove isolation with two consecutive invocations."
   },
   {
     id: "basics-generator-membership", levelId: 1, title: "A generator is checked and then returned",
@@ -130,7 +130,7 @@ const TEST_1_QUESTIONS = [
       "Call iter(result) before list so Python rewinds the generator to its original starting position.",
       "Use len(result) to check for emptiness without advancing the underlying user iterator."
     ], correctIndex: 0,
-    explanation: "Reading the first item advances the one-pass generator and silently drops that user."
+    explanation: "This is a data-completeness bug: next advances the one-pass generator, so the first administrator disappears whenever at least one match exists. Materialize once or explicitly chain the probed item back, then test zero, one, and multiple matches to protect the iterator contract."
   },
   {
     id: "basics-chain", levelId: 1, title: "The upper bound never sees the score",
@@ -142,7 +142,7 @@ const TEST_1_QUESTIONS = [
       "Change the second operator to >= so both comparisons point toward the score value.",
       "Check low < high first and keep the current expression for validating individual scores."
     ], correctIndex: 1,
-    explanation: "Python chains through the middle operand, which is low in the faulty expression."
+    explanation: "Prioritize this validation defect because the second comparison checks low against high rather than score against high, allowing over-limit values whenever the configured range itself is ordered. Express the invariant as low <= score <= high and test both endpoints, each outside value, and invalid configuration separately."
   },
   {
     id: "basics-nested-copy", levelId: 1, title: "A shallow copy still changes shared routing",
@@ -154,19 +154,19 @@ const TEST_1_QUESTIONS = [
       "Freeze result after the append so future callers cannot change the base configuration again.",
       "The nested objects remain shared; copy or rebuild the full mutable path before appending."
     ], correctIndex: 3,
-    explanation: "A shallow copy protects only the outer mapping and preserves nested aliases."
+    explanation: "This is a shared-state blocker in a multi-tenant path: the shallow copy leaves routing and regions aliased, so one tenant can change the base used by others. Rebuild or copy the entire mutable path, prefer immutable configuration where practical, and assert both the result and the untouched base object."
   },
   {
     id: "naming-unit", levelId: 2, title: "A duration with no unit",
     context: "One caller supplies milliseconds while the storage adapter expects seconds.",
     code: "def save(job, timeout):\n    store.write(job, ttl=timeout)",
     options: [
-      "Rename timeout to timeout_seconds and convert milliseconds at the caller boundary explicitly.",
       "Rename timeout to ttl because shorter names reduce duplication with the adapter keyword.",
+      "Rename timeout to timeout_seconds and convert milliseconds at the caller boundary explicitly.",
       "Add a comment saying timeout uses seconds while keeping the public parameter unchanged.",
       "Accept either unit and infer milliseconds whenever the numeric value is greater than one thousand."
-    ], correctIndex: 0,
-    explanation: "An explicit unit in the interface prevents plausible but incompatible numeric inputs."
+    ], correctIndex: 1,
+    explanation: "Treat the unit ambiguity as an API correctness issue because a plausible call can create a 1,000-fold TTL error, affecting retention, cost, or job expiry. Encode seconds in the parameter and adapter boundary, convert once at the caller edge, and add a contract test with a value whose unit mistake is obvious."
   },
   {
     id: "naming-negative-bool", levelId: 2, title: "A double-negative feature flag",
@@ -178,7 +178,7 @@ const TEST_1_QUESTIONS = [
       "Use a positive name such as delivery_enabled and branch directly on that condition.",
       "Shorten the parameter to disabled and preserve the leading not in the branch."
     ], correctIndex: 2,
-    explanation: "Positive predicate names remove mental negation and make call sites easier to verify."
+    explanation: "This deserves change before the flag spreads because the double negative makes reviewers and callers invert delivery behavior, especially during incidents. Use a positive predicate and direct branch, migrate call sites atomically, and test both Boolean states; do not solve a naming risk by introducing a less expressive numeric flag."
   },
   {
     id: "naming-builtin-id", levelId: 2, title: "A built-in name loses domain meaning",
@@ -190,7 +190,7 @@ const TEST_1_QUESTIONS = [
       "Rename record to item because the current name is longer than the value it contains.",
       "Move id to module scope so every repository call uses one standardized identifier variable."
     ], correctIndex: 1,
-    explanation: "The local shadows a built-in and hides which identifier namespace the repository expects."
+    explanation: "This is usually a maintainability finding rather than a production blocker, but here it also prevents the planned diagnostic call and obscures which identifier reaches the repository. Rename the value to external_id, keep built-in access intact, and verify that logging does not expose sensitive identifier data."
   },
   {
     id: "naming-state", levelId: 2, title: "A numbered variable hides lifecycle state",
@@ -202,7 +202,7 @@ const TEST_1_QUESTIONS = [
       "Use result for data2 because it is the immediate result of the screening function.",
       "Inline the screening call into the condition so neither numbered variable needs a name."
     ], correctIndex: 0,
-    explanation: "A lifecycle name tells reviewers what guarantees the value has acquired."
+    explanation: "Calibrate this as a readability and future-correctness issue: data2 hides the fact that fraud screening has completed, making it easy to use an unscreened value in a later edit. Name the value screened_order and keep the state transition visible; avoid inlining when the intermediate guarantee matters to review."
   },
   {
     id: "naming-collection", levelId: 2, title: "A plural name stores one account",
@@ -214,7 +214,7 @@ const TEST_1_QUESTIONS = [
       "Rename users to user so cardinality is visible and future iteration is not implied.",
       "Use account_data because generic data naming avoids coupling to the repository model."
     ], correctIndex: 2,
-    explanation: "Singular and plural names should accurately reveal cardinality at the use site."
+    explanation: "This is a small change with meaningful defect-prevention value because a plural name implies iteration while the repository returns one optional account. Rename it user or account, handle None according to the contract, and keep the repository method's singular cardinality consistent at the boundary."
   },
   {
     id: "naming-side-effect", levelId: 2, title: "A getter changes persistent state",
@@ -226,7 +226,7 @@ const TEST_1_QUESTIONS = [
       "Move mark_read into repo.load so every getter consistently applies the same hidden side effect.",
       "Expose the write in the API name or split the read and mark operations."
     ], correctIndex: 3,
-    explanation: "A getter-shaped name conceals a durable write and makes harmless-looking calls unsafe."
+    explanation: "Prioritize this API-contract defect because a getter-shaped call performs a durable write, so retries, previews, and read-only callers can mark data unexpectedly. Split load from mark-read when atomicity is not required, or expose an explicit idempotent command with failure handling and auditability."
   },
   {
     id: "loops-final-boundary", levelId: 3, title: "The final day is excluded from the report",
@@ -234,11 +234,11 @@ const TEST_1_QUESTIONS = [
     code: "day = start\nwhile day < end:\n    emit(day)\n    day += timedelta(days=1)",
     options: [
       "The strict boundary omits end; use an inclusive condition when the contract includes the final day.",
-      "Increment day before emit so every emitted value has already moved beyond the starting boundary.",
+      "Increment day before emit so every value is normalized beyond the start boundary and the final date is reached.",
       "Replace while with range because date values cannot be compared reliably in loop conditions.",
       "Subtract one day from end so the loop terminates before attempting the final calendar value."
     ], correctIndex: 0,
-    explanation: "A strict less-than condition stops immediately before the explicitly inclusive final date."
+    explanation: "This is a report-correctness blocker: the strict boundary omits the requested final day and can undercount customer or financial data without an exception. Use an inclusive condition or a well-tested date-range helper, then cover same-day, adjacent-day, and timezone-normalized boundaries."
   },
   {
     id: "flow-loop-else", levelId: 3, title: "A loop else is treated like an if else",
@@ -246,11 +246,11 @@ const TEST_1_QUESTIONS = [
     code: "for server in servers:\n    if not server.healthy:\n        alert(server)\nelse:\n    alert('all healthy')",
     options: [
       "Add continue after alert(server) so the loop else knows an unhealthy server was handled.",
-      "Loop else depends on break, not the inner condition. Track whether any unhealthy server was seen, then alert all healthy only when none were seen.",
+      "for-else depends on break, not the if; track whether any unhealthy server was seen.",
       "Indent else beneath the if so it executes for each healthy server instead of after the loop.",
       "Replace for with while because only while loops support a reliable completion else branch."
     ], correctIndex: 1,
-    explanation: "The current else runs after normal loop exhaustion even when unhealthy servers were alerted. Explicit aggregate state preserves every unhealthy alert and suppresses the all-healthy message."
+    explanation: "Prioritize the false operational signal: for-else runs after normal exhaustion, not when every inner condition was false, so responders can receive 'all healthy' alongside failure alerts. Track whether any unhealthy server was seen, preserve every per-server alert, and test empty, all-healthy, and mixed fleets."
   },
   {
     id: "loops-remove-walking", levelId: 3, title: "Removing items while walking the same list",
@@ -258,11 +258,11 @@ const TEST_1_QUESTIONS = [
     code: "for token in tokens:\n    if token.expired:\n        tokens.remove(token)",
     options: [
       "Sort tokens by expiry first so adjacent removals occur in chronological order.",
-      "Use enumerate and remove by index because indices remain stable during list mutation.",
-      "Mutating shifts later elements and can skip them; filter into a new list or iterate over a copy.",
+      "Use enumerate over the same list and remove by index so each deletion follows the iterator's recorded position.",
+      "Mutation can skip shifted elements; filter into a new list or iterate over a copy.",
       "Replace remove with pop without an index so Python always deletes the current loop element."
     ], correctIndex: 2,
-    explanation: "Deleting from the traversed list shifts the next element beneath the iterator's current position."
+    explanation: "This is a correctness and cleanup-reliability defect because deletion shifts the list and can skip adjacent expired tokens, leaving credentials active. Build the retained list or iterate over a snapshot, then test consecutive expired entries and confirm whether replacement versus in-place mutation matches caller ownership."
   },
   {
     id: "loops-cursor-stall", levelId: 3, title: "The pagination cursor never advances",
@@ -270,11 +270,11 @@ const TEST_1_QUESTIONS = [
     code: "cursor = None\nwhile True:\n    page = fetch_page(cursor)\n    process(page.items)\n    if not page.next_cursor:\n        break",
     options: [
       "Assign cursor = page.next_cursor before the next iteration so the loop does not refetch the same page.",
-      "Remove the break because a missing next cursor should cause fetch_page to restart from the beginning.",
-      "Initialize cursor to an empty string because None prevents the API from generating later cursors.",
+      "Remove the break because a missing next cursor should restart pagination and let the worker confirm completion.",
+      "Initialize cursor to an empty string because clients that require textual pagination tokens reject None as invalid.",
       "Process page items after the break check so the final page is deliberately ignored at termination."
     ], correctIndex: 0,
-    explanation: "The fetched continuation token is tested but never stored, so a non-final page repeats forever."
+    explanation: "Block this before deployment because the continuation token is inspected but never assigned, causing an infinite loop, duplicate processing, and sustained upstream load on any multi-page result. Advance the cursor after each successful page, guard against repeated tokens, and test one-page, multi-page, and failing fetches."
   },
   {
     id: "flow-any-generator", levelId: 3, title: "All checks run despite an early success",
@@ -286,7 +286,7 @@ const TEST_1_QUESTIONS = [
       "Cache the list comprehension because later calls may reuse the computed permission values.",
       "Use a generator expression so any can stop after the first successful permission check."
     ], correctIndex: 3,
-    explanation: "The list is fully built before any sees it, eliminating the desired short-circuit behavior."
+    explanation: "This is a scalability finding whose severity depends on item count and check cost: the list comprehension executes every permission lookup before any can stop. Pass a generator expression, preserve evaluation order, and verify that calls after the first allowed item are not made, especially if checks hit remote services."
   },
   {
     id: "loops-zip-truncation", levelId: 3, title: "A recipient silently loses a message",
@@ -294,11 +294,11 @@ const TEST_1_QUESTIONS = [
     code: "for recipient, message in zip(recipients, messages):\n    send(recipient, message)",
     options: [
       "Use enumerate so recipients and messages are paired by an explicit numeric position.",
-      "zip stops at the shorter input; validate equal lengths or use a strict zip operation.",
+      "zip truncates to the shorter input; validate equal lengths or request strict zip.",
       "Sort both collections so their shortest elements align before the iteration begins.",
       "Reverse the longer collection because zip consumes unmatched values from its far end."
     ], correctIndex: 1,
-    explanation: "Ordinary zip truncates to the shorter iterable without reporting the missing recipient or message."
+    explanation: "Treat silent truncation as a data-loss blocker because ordinary zip can omit a recipient or message while reporting no failure. Validate lengths before side effects or use zip(..., strict=True), then test both mismatch directions and ensure retries cannot duplicate sends already performed."
   }
 ];
 
@@ -313,23 +313,23 @@ const TEST_2_QUESTIONS = [
       "Insert 1 before True so Python creates the numeric bucket before testing Boolean equality.",
       "Store float counters because integer values cause the two dictionary keys to merge."
     ], correctIndex: 1,
-    explanation: "Dictionary keys use equality and hashing, under which True and 1 are the same key."
+    explanation: "This is a reporting-correctness defect because dictionary key identity follows equality and hashing, where True and 1 collapse into one bucket and corrupt both metrics. Model the dimensions as distinct fields or categorical keys, migrate existing aggregation carefully, and test that each counter changes independently."
   },
   {
     id: "basics-single-tuple", levelId: 1, title: "Parentheses do not create a one-item tuple",
     context: "Only the exact role admin should be accepted.",
     code: "ALLOWED = ('admin')\nreturn role in ALLOWED",
     options: [
+      "Convert ALLOWED with tuple(ALLOWED) before membership so the configured role is stored in an immutable container.",
+      "Keep the string and use role.startswith(ALLOWED) so extended administrator roles pass the same authorization check.",
       "The value is a string, so membership performs substring matching; add a trailing comma or use equality.",
-      "Convert role to a tuple because membership requires both operands to use the same container type.",
-      "Wrap ALLOWED in list at the comparison site so Python treats it as one complete role value.",
-      "Use is instead of in because the constant stores exactly one interned role string."
-    ], correctIndex: 0,
-    explanation: "A trailing comma creates a singleton tuple; parentheses alone only group the string."
+      "Use is instead of in because the constant stores exactly one role string for the lifetime of the process."
+    ], correctIndex: 2,
+    explanation: "Treat this as an authorization blocker because parentheses do not form a tuple and string membership accepts substrings such as min. Add the trailing comma or use direct equality for one role, then test the exact value, a substring, a prefix, and an unrelated role."
   },
   {
     id: "basics-floor-average", levelId: 1, title: "Latency averages are rounded down",
-    context: "The dashboard promises the exact arithmetic mean of integer samples.",
+    context: "The dashboard must preserve a fractional arithmetic mean; ordinary float precision is acceptable and empty input is rejected upstream.",
     code: "def average(samples):\n    return sum(samples) // len(samples)",
     options: [
       "Cast len(samples) to float while retaining floor division to keep decimal precision.",
@@ -337,19 +337,19 @@ const TEST_2_QUESTIONS = [
       "Use decimal strings for every sample because integers cannot produce an exact average.",
       "Floor division discards the fraction; use true division to preserve values such as 10.5."
     ], correctIndex: 3,
-    explanation: "Floor division removes fractional information before any later formatting occurs."
+    explanation: "This is a metrics-correctness issue because floor division irreversibly biases every fractional average downward, potentially changing alerts or capacity decisions. Use true division under the stated float contract, keep empty-input handling at its validated boundary, and test both integral and fractional means."
   },
   {
     id: "naming-domain-id", levelId: 2, title: "Two identifier domains share one name",
     context: "The service accepts a customer-facing order number and loads an internal database row.",
     code: "def load_order(id):\n    id = lookup_internal_id(id)\n    return repo.get(id)",
     options: [
-      "Use order_number and internal_order_id so the state change and identifier domains remain visible.",
+      "Use order_number then internal_order_id so each identifier domain stays visible.",
       "Rename both values key because repositories conventionally accept keys rather than identifiers.",
       "Keep id but add a type comment after reassignment to document that its meaning changed.",
       "Inline lookup_internal_id into repo.get so the identifier cannot be used between operations."
     ], correctIndex: 0,
-    explanation: "Reusing id hides a domain transition that reviewers and callers must distinguish."
+    explanation: "Prioritize this when identifier mix-ups can read or mutate the wrong order: reassignment hides the transition from a customer-facing number to an internal row ID. Use distinct domain names, consider distinct types at larger boundaries, and test that repository calls never receive the external identifier."
   },
   {
     id: "naming-predicate", levelId: 2, title: "A predicate name promises the opposite condition",
@@ -361,7 +361,7 @@ const TEST_2_QUESTIONS = [
       "Rename the predicate to can_sign_in or reverse the expression so its name and truth value agree.",
       "Return 1 and 0 instead of Boolean values so callers interpret the result explicitly."
     ], correctIndex: 2,
-    explanation: "The implementation returns eligibility while the name claims it returns blocked state."
+    explanation: "This is an access-control readability defect with production consequences: callers branching on is_blocked will deny eligible accounts or permit blocked ones because the predicate returns the opposite concept. Align the name and expression, migrate every call site together, and test values immediately below, at, and above the threshold."
   },
   {
     id: "naming-command", levelId: 2, title: "A command is disguised as validation",
@@ -373,19 +373,19 @@ const TEST_2_QUESTIONS = [
       "Move charge into assert_valid so all validation behavior remains in one private helper.",
       "Split validation from charging or name the command charge_payment so the write is explicit."
     ], correctIndex: 3,
-    explanation: "A validation-shaped API should not conceal an irreversible external command."
+    explanation: "Block the API as written because validation appears safe to repeat while charging is an irreversible external effect, creating duplicate-payment risk in retries and previews. Separate the pure validation from an explicitly named charge command, then define idempotency, result handling, and audit behavior at that boundary."
   },
   {
     id: "loops-final-batch", levelId: 3, title: "The final partial batch disappears",
     context: "Every event must be emitted, including a last batch smaller than the configured size.",
     code: "batch = []\nfor event in events:\n    batch.append(event)\n    if len(batch) == size:\n        emit(batch)\n        batch = []",
     options: [
-      "Emit a non-empty remainder after the loop so events below the final full boundary are not lost.",
-      "Use a tuple for batch because tuples automatically flush when their configured size is reached.",
       "Change equality to greater-than so oversized batches are emitted on a later iteration.",
-      "Initialize batch with one placeholder so the final real event always completes a full batch."
-    ], correctIndex: 0,
-    explanation: "Only exact full batches are emitted inside the loop, leaving the final remainder unprocessed."
+      "Emit the current batch on every iteration and clear it only after its length reaches the configured size.",
+      "Pad the remainder with sentinel events so the existing full-batch branch handles end-of-input consistently.",
+      "Emit a non-empty remainder after the loop so events below the final full boundary are not lost."
+    ], correctIndex: 3,
+    explanation: "This is a data-loss blocker because only full batches are emitted and a normal final remainder vanishes without an error. Flush a non-empty remainder after iteration, define whether emit may retain or mutate the list, and test empty input plus sizes below, equal to, and just above the batch size."
   },
   {
     id: "flow-nested-break", levelId: 3, title: "Break exits only the inner loop",
@@ -393,11 +393,11 @@ const TEST_2_QUESTIONS = [
     code: "for batch in batches:\n    for account in batch:\n        if account.id == target:\n            found = account\n            break",
     options: [
       "Replace break with continue so both loops advance after the matching account is stored.",
-      "The outer loop continues and may overwrite work; return, use a helper, or propagate the found state.",
+      "The outer loop continues; return from a helper or explicitly stop the outer loop too.",
       "Add an else to the inner loop because loop else exits every enclosing loop after a match.",
       "Reverse the two loops so break naturally applies to the complete batch collection."
     ], correctIndex: 1,
-    explanation: "A break affects only its nearest enclosing loop, leaving outer iteration active."
+    explanation: "Prioritize this if continued scanning is expensive or duplicate identifiers are possible: break exits only the inner loop, so later batches still run and can overwrite the chosen result. Return from a focused helper or propagate an explicit found state, then test matches in the first and final batches plus no match."
   },
   {
     id: "loops-zero-chunk", levelId: 3, title: "A zero chunk size prevents progress",
@@ -406,10 +406,10 @@ const TEST_2_QUESTIONS = [
     options: [
       "Move the increment before process so the first chunk begins after the initial position.",
       "Break when the slice is empty because an empty chunk proves every item was processed.",
-      "Validate chunk_size is positive before the loop so the cursor always advances toward termination.",
+      "Reject non-positive chunk_size before the loop so the cursor must advance.",
       "Use modulo on start so the cursor wraps to a valid collection index after every batch."
     ], correctIndex: 2,
-    explanation: "With a zero chunk size, both the slice and cursor remain unchanged on every iteration."
+    explanation: "Block this configuration path because zero makes both the slice and cursor stationary, causing an infinite hot loop with no useful work. Validate a strictly positive chunk size before processing, fail with actionable context, and test zero, negative, one, and larger-than-input values."
   },
   {
     id: "state-mutable-default", levelId: 4, title: "A function remembers previous callers",
@@ -421,19 +421,19 @@ const TEST_2_QUESTIONS = [
       "Convert errors to a tuple before append so later callers cannot reuse the same collection.",
       "Move errors to a module constant because shared validation messages are cheaper to allocate."
     ], correctIndex: 1,
-    explanation: "The mutable default object is created once and accumulates messages across independent calls."
+    explanation: "This is a state-isolation defect because the default error list is created once and makes later validations inherit earlier callers' failures. Allocate a fresh list when errors is None, preserve a caller-supplied accumulator only as an explicit contract, and test repeated valid and invalid calls in both orders."
   },
   {
     id: "state-tenant-global", levelId: 4, title: "Tenant state is stored in a process global",
     context: "Concurrent requests from different tenants share this service process.",
     code: "current_tenant = None\n\ndef handle(request):\n    global current_tenant\n    current_tenant = request.tenant\n    return load_orders()",
     options: [
-      "Pass tenant context explicitly or use a correctly request-scoped mechanism instead of mutable global state.",
+      "Pass tenant explicitly or use request-scoped context instead of a mutable global.",
       "Reset current_tenant after load_orders so later requests cannot observe the previous tenant.",
       "Protect only the assignment with a lock so concurrent requests serialize the global write.",
       "Move current_tenant to a configuration module so business functions no longer declare global."
     ], correctIndex: 0,
-    explanation: "Overlapping requests can overwrite the shared tenant before another request finishes reading it."
+    explanation: "Treat this as a security blocker: overlapping requests can replace the process-global tenant before load_orders reads it, causing cross-tenant disclosure or writes. Pass tenant context explicitly or use a correctly scoped context mechanism, and run a concurrency test that forces the interleaving rather than relying on cleanup or a narrow lock."
   },
   {
     id: "state-late-binding", levelId: 4, title: "Every callback uses the final loop value",
@@ -445,19 +445,19 @@ const TEST_2_QUESTIONS = [
       "Run each callback immediately so no callback survives long enough to observe later state.",
       "Bind the current identifier as a default argument or create a factory that owns each value."
     ], correctIndex: 3,
-    explanation: "Python closures look up the shared loop variable when invoked, after it holds the final value."
+    explanation: "This is a correctness defect in deferred work because every closure reads the same loop variable at invocation time and can notify only the final user. Bind each value through a default argument or factory, then invoke callbacks after the loop and assert their identities and ordering."
   },
   {
     id: "errors-false-empty", levelId: 5, title: "A service failure becomes an empty result",
     context: "An empty list means the upstream service successfully returned no orders.",
     code: "try:\n    return client.list_orders()\nexcept Exception:\n    return []",
     options: [
-      "Catch only recoverable failures and preserve failure distinctly so callers do not treat it as valid emptiness.",
+      "Keep understood failures distinct so callers cannot mistake an outage for valid emptiness.",
       "Log the exception at debug level before returning the empty list as the stable contract.",
       "Retry every exception once because a second request converts programming defects into success.",
       "Return None for both failures and valid empty responses so callers handle one absence state."
     ], correctIndex: 0,
-    explanation: "The handler collapses operational failure and a successful empty response into the same value."
+    explanation: "Prioritize this observability and contract failure because an outage becomes indistinguishable from a valid empty account, producing false success and suppressing retries or alerts. Catch only understood exceptions, translate or re-raise them with context, and test empty success separately from timeout, authorization, and malformed-response failures."
   },
   {
     id: "errors-retry-all", levelId: 5, title: "Every failure is considered retryable",
@@ -465,11 +465,11 @@ const TEST_2_QUESTIONS = [
     code: "for attempt in range(3):\n    try:\n        return client.fetch()\n    except Exception:\n        time.sleep(1)",
     options: [
       "Increase the attempt count because authentication failures may need more time to settle.",
-      "Classify failures and retry only transient conditions with bounded backoff; fail fast on permanent errors.",
       "Remove sleep so permanent failures are exhausted quickly without delaying the caller.",
+      "Classify failures and retry only transient conditions with bounded backoff; fail fast on permanent errors.",
       "Catch BaseException so cancellation and shutdown signals follow the same retry policy."
-    ], correctIndex: 1,
-    explanation: "A blanket retry wastes time on permanent errors and can hide the cause after attempts are exhausted."
+    ], correctIndex: 2,
+    explanation: "This is a reliability issue because blanket retries amplify load, delay permanent authentication failures, and can swallow the final cause when the loop exits. Classify transient errors, use a bounded budget with backoff and jitter, honor cancellation, and surface the last failure with attempt telemetry."
   },
   {
     id: "errors-lost-cause", levelId: 5, title: "The domain error lacks an explicit cause",
@@ -481,7 +481,7 @@ const TEST_2_QUESTIONS = [
       "Catch Exception instead so every lower-level failure receives the same domain translation.",
       "Return OrderError as a value because returned errors keep more traceback detail than raised ones."
     ], correctIndex: 1,
-    explanation: "Using from None deliberately suppresses the database context; explicit chaining preserves the stable boundary error and makes the repository failure its cause."
+    explanation: "The domain translation is appropriate, but suppressing its cause is an observability defect because responders lose the repository failure needed to diagnose impact. Raise the stable OrderError from the caught DatabaseError, keep the public message safe, and verify both the boundary type and __cause__ in tests."
   },
   {
     id: "tests-no-assertion", levelId: 6, title: "The test proves only that code runs",
@@ -493,7 +493,7 @@ const TEST_2_QUESTIONS = [
       "Rename the test to test_calculate_total because descriptive naming replaces a redundant assertion.",
       "Add several more premium orders without assertions so the code executes across broader input shapes."
     ], correctIndex: 0,
-    explanation: "A test with no assertion passes regardless of whether the required discount is calculated."
+    explanation: "Treat this as missing evidence rather than coverage: the test passes for any total and cannot protect the premium-discount contract. Assert the observable amount and any required persisted or emitted effect, include a nearby non-premium case, and avoid mocks that merely confirm the function was called."
   },
   {
     id: "tests-real-sleep", levelId: 6, title: "A unit test waits five real seconds",
@@ -501,11 +501,11 @@ const TEST_2_QUESTIONS = [
     code: "def test_retry_delay():\n    retry_job()\n    time.sleep(5)\n    assert attempts() == 2",
     options: [
       "Increase the sleep to the production retry interval so the test matches real scheduling exactly.",
-      "Inject a fake scheduler or clock and advance it deterministically instead of waiting in real time.",
       "Retry the entire test on failure because scheduling variability is expected in time-based assertions.",
-      "Remove the attempt assertion because completing the sleep already proves a retry happened."
-    ], correctIndex: 1,
-    explanation: "Real sleeps make the suite slow and nondeterministic while adding no evidence beyond controlled time."
+      "Remove the attempt assertion because completing the sleep already proves that the retry policy ran.",
+      "Inject a fake scheduler or clock and advance it deterministically instead of waiting in real time."
+    ], correctIndex: 3,
+    explanation: "This is a test-reliability finding because wall-clock sleep makes feedback slow and flaky without proving the retry schedule precisely. Inject the clock or scheduler, advance time deterministically, and assert attempts before and after the boundary so the test detects both early and missing retries."
   },
   {
     id: "tests-shared-fixture", levelId: 6, title: "One test mutates another test's fixture",
@@ -517,7 +517,7 @@ const TEST_2_QUESTIONS = [
       "Create fresh mutable fixture data per test so execution order cannot change another test's inputs.",
       "Convert roles to a set because set mutations do not persist across test functions."
     ], correctIndex: 2,
-    explanation: "The module-level mutable dictionary survives across test cases and makes outcomes order-dependent."
+    explanation: "Prioritize fixture isolation because the module-level dictionary survives between tests and creates order- or worker-dependent failures that erode trust in the suite. Construct fresh mutable data per test or copy an immutable template, and prove the tests pass in reverse order and under parallel execution."
   }
 ];
 
@@ -532,7 +532,7 @@ const FINAL_TEST_QUESTIONS = [
       "Move the call to a module constant so the remote value is fetched only once per process.",
       "Use cache.setdefault(key, load_remote(key)) because setdefault evaluates its fallback only when the key is absent."
     ], correctIndex: 0,
-    explanation: "Python evaluates function arguments eagerly, so the remote call happens even when the cache contains a value."
+    explanation: "Prioritize this when load_remote is costly or has side effects because Python evaluates the default argument before cache.get, turning every hit into remote traffic and a new failure path. Use an explicit miss branch or a lazy loading API, then test hit, miss, remote failure, and concurrent-fill behavior."
   },
   {
     id: "basics-string-bool", levelId: 1, title: "The text false becomes true",
@@ -544,7 +544,7 @@ const FINAL_TEST_QUESTIONS = [
       "Use int on every environment value because Python converts both true and false strings to numbers.",
       "Remove the default so a missing environment variable and false both become the same safe value."
     ], correctIndex: 1,
-    explanation: "bool evaluates string emptiness, not the human meaning of the string's characters."
+    explanation: "This is a rollout-control blocker because bool interprets non-empty text rather than Boolean meaning, so the literal false enables the feature. Parse a small documented allowlist, reject invalid values, choose an explicit missing-value policy, and test case and whitespace handling before relying on the flag for mitigation."
   },
   {
     id: "naming-rate-unit", levelId: 2, title: "A retry rate hides its time window",
@@ -556,7 +556,7 @@ const FINAL_TEST_QUESTIONS = [
       "Encode the window in the parameter and boundary API, such as retries_per_minute.",
       "Replace the numeric rate with a Boolean that indicates whether retries are aggressive."
     ], correctIndex: 2,
-    explanation: "A rate is incomplete without its denominator, making two plausible caller interpretations incompatible."
+    explanation: "Treat this as an interface correctness issue because a rate without its window permits a sixty-fold configuration error that can overload dependencies or suppress needed retries. Encode the denominator in the name and type or configuration schema, convert once at the boundary, and validate representative limits end to end."
   },
   {
     id: "naming-owner", levelId: 2, title: "A generic client conceals resource ownership",
@@ -568,7 +568,7 @@ const FINAL_TEST_QUESTIONS = [
       "Rename service to client because it calls methods on the database connection.",
       "Use resource for both values so the code remains decoupled from database terminology."
     ], correctIndex: 1,
-    explanation: "The generic client name hides both the resource type and the lifecycle contract under review."
+    explanation: "This is an ownership finding with reliability impact: client hides that the value is a closeable database connection, making leaks and double-closes likely during refactors. Name the resource precisely and encode its owner with a context manager or explicit lifecycle API, then test cleanup on success, exception, and cancellation."
   },
   {
     id: "loops-delete-keys", levelId: 3, title: "Dictionary keys are deleted during iteration",
@@ -580,7 +580,7 @@ const FINAL_TEST_QUESTIONS = [
       "Sort session identifiers before deletion so Python can update the iterator position correctly.",
       "Use enumerate because numeric positions remain valid after dictionary entries are removed."
     ], correctIndex: 0,
-    explanation: "Changing dictionary size during direct iteration raises an error and leaves cleanup incomplete."
+    explanation: "Block this cleanup path because changing dictionary size during iteration raises RuntimeError after only partial deletion, leaving expired sessions active. Traverse a key snapshot or replace the mapping with a filtered result, clarify in-place ownership, and test mixed and all-expired collections."
   },
   {
     id: "loops-repeated-token", levelId: 3, title: "A repeated pagination token is trusted forever",
@@ -592,7 +592,7 @@ const FINAL_TEST_QUESTIONS = [
       "Detect non-advancing or previously seen tokens and fail safely instead of looping forever.",
       "Remove the while condition because fetch returns an empty page when pagination is complete."
     ], correctIndex: 2,
-    explanation: "A truthy but unchanged continuation token keeps the loop alive while refetching the same page."
+    explanation: "This is a production-reliability blocker because a truthy repeated token creates an infinite fetch loop, duplicate processing, and upstream load even though the usual end condition exists. Require cursor progress or detect seen tokens, fail with page context, and retain a bounded page safeguard plus idempotent processing."
   },
   {
     id: "state-cached-list", levelId: 4, title: "Callers can mutate the cached list",
@@ -604,7 +604,7 @@ const FINAL_TEST_QUESTIONS = [
       "Move clear into enabled_regions so cache invalidation occurs beside the cached function.",
       "Return an immutable value or defensive copy so callers cannot modify the cached object itself."
     ], correctIndex: 3,
-    explanation: "The cache returns the same mutable list object, allowing one caller to alter every later result."
+    explanation: "This is shared-state corruption because the cache returns one mutable list by identity, so a caller's clear changes the authoritative result for everyone. Cache an immutable tuple or return a defensive copy, define invalidation separately, and test that caller mutation cannot affect a later read."
   },
   {
     id: "state-frozen-time", levelId: 4, title: "A default timestamp is frozen at import",
@@ -612,11 +612,11 @@ const FINAL_TEST_QUESTIONS = [
     code: "def create_event(created_at=datetime.now()):\n    return Event(created_at=created_at)",
     options: [
       "Use a module constant so the shared timestamp is named and therefore safe to reuse.",
-      "Default to None and call the clock inside so the timestamp is evaluated for each invocation.",
       "Copy created_at before constructing Event because datetime objects may change after creation.",
-      "Round the default to seconds so repeated calls are expected to share one stable timestamp."
-    ], correctIndex: 1,
-    explanation: "Default expressions run when the function is defined, so later calls reuse the import-time value."
+      "Round the default to seconds so nearby calls intentionally share one stable creation timestamp.",
+      "Default to None and call the clock inside so the timestamp is evaluated for each invocation."
+    ], correctIndex: 3,
+    explanation: "Prioritize this for audit or ordering data because default expressions run at definition time, making every omitted timestamp look like the process import instant. Use None and call an injectable clock per invocation, then test separated calls without depending on real wall-clock sleep."
   },
   {
     id: "errors-return-value", levelId: 5, title: "An exception is returned as ordinary data",
@@ -628,7 +628,7 @@ const FINAL_TEST_QUESTIONS = [
       "Return None for both missing accounts and database failures so callers handle one absence case.",
       "Attach account_id to the exception object before returning so callers can inspect more context."
     ], correctIndex: 0,
-    explanation: "Returning the exception breaks the function's success type and allows failures to flow as valid data."
+    explanation: "This is a boundary-contract blocker because a DatabaseError travels through the success channel and downstream code may persist, serialize, or authorize it as an account. Raise or translate the failure, represent expected absence separately, and test success, not-found, and infrastructure failure as distinct outcomes."
   },
   {
     id: "errors-partial-write", levelId: 5, title: "A failed second write leaves half a change",
@@ -640,7 +640,7 @@ const FINAL_TEST_QUESTIONS = [
       "Catch the ledger error and log it because the account balance is the primary source of truth.",
       "Retry the complete function without an idempotency key until both writes eventually succeed."
     ], correctIndex: 1,
-    explanation: "If the ledger append fails after the account save, durable state no longer satisfies the joint invariant."
+    explanation: "Treat this as a financial-data blocker because failure after the balance save violates the stated all-or-nothing invariant; merely reversing writes changes which half can be wrong. Use one atomic transaction when possible or durable coordination such as an outbox, with idempotency, reconciliation, and failure-injection tests."
   },
   {
     id: "tests-happy-only", levelId: 6, title: "Only the successful response is tested",
@@ -652,7 +652,7 @@ const FINAL_TEST_QUESTIONS = [
       "Add boundary cases for empty, malformed, and contract-specific inputs with explicit outcomes.",
       "Repeat the valid example several times so intermittent parser behavior becomes visible."
     ], correctIndex: 2,
-    explanation: "One happy example provides no evidence for the boundary and failure behavior promised by the parser."
+    explanation: "This is a coverage gap in the public contract: the happy case provides no evidence that empty or malformed input fails in the promised, safe way. Add explicit boundary outcomes and representative invalid shapes, assert stable error information, and avoid overfitting tests to the standard-library decoder's private behavior."
   },
   {
     id: "tests-private-calls", levelId: 6, title: "The test specifies private calls",
@@ -664,7 +664,7 @@ const FINAL_TEST_QUESTIONS = [
       "Remove the result assertion because private call counts already prove the full service contract.",
       "Snapshot the entire mock call sequence and approve changes by updating the snapshot."
     ], correctIndex: 0,
-    explanation: "Private call assertions create failures for behavior-preserving refactors and test implementation structure."
+    explanation: "Calibrate this as suite-design debt: private call assertions make a behavior-preserving refactor fail, slowing delivery while adding little user-facing confidence. Assert the public result and required database effect, keep only boundary interactions that are contractual, and use focused unit tests for helpers with independent behavior."
   },
   {
     id: "complexity-query-loop", levelId: 7, title: "One database query runs per order",
@@ -672,11 +672,11 @@ const FINAL_TEST_QUESTIONS = [
     code: "for order in orders:\n    customer = repo.get_customer(order.customer_id)\n    emit(order, customer)",
     options: [
       "Cache only the most recent customer because adjacent orders usually share ownership.",
-      "Batch-load distinct customer identifiers and join in memory or use an appropriate database join.",
       "Sort orders before the loop because ordered requests execute faster at the repository boundary.",
-      "Run every query concurrently because unbounded parallelism removes the linear query count."
-    ], correctIndex: 1,
-    explanation: "The loop creates an N+1 access pattern whose network and database cost grows with every order."
+      "Run every customer query concurrently so network overlap offsets the growing database request count.",
+      "Batch-load distinct customer identifiers and join in memory or use an appropriate database join."
+    ], correctIndex: 3,
+    explanation: "This is a scale blocker at the stated volume because the loop creates N+1 round trips, driving latency, connection pressure, and database load linearly with orders. Batch distinct IDs or join at the data boundary, bound memory, and verify query count and latency against production-sized cardinalities."
   },
   {
     id: "complexity-prefix-sum", levelId: 7, title: "Every prefix is summed from the beginning",
@@ -688,7 +688,7 @@ const FINAL_TEST_QUESTIONS = [
       "Maintain one accumulated total and append it each iteration to make the pass linear.",
       "Convert values to a tuple so each prefix slice reuses the original sequence storage."
     ], correctIndex: 2,
-    explanation: "Each iteration re-sums a growing prefix, producing quadratic work and repeated slices."
+    explanation: "Prioritize this algorithmic issue for millions of values because repeated slicing and summing produce quadratic work and allocation, turning a simple report into a capacity risk. Maintain one running total in a linear pass, preserve numeric semantics, and test empty, singleton, and large inputs with a growth-oriented benchmark."
   },
   {
     id: "space-slice", levelId: 8, title: "A harmless-looking slice doubles peak memory",
@@ -700,7 +700,7 @@ const FINAL_TEST_QUESTIONS = [
       "Convert the slice to bytes because immutable values share all backing storage automatically.",
       "Copy the entire payload first so the later slice comes from a compact contiguous allocation."
     ], correctIndex: 0,
-    explanation: "A bytes slice creates another large allocation while the original payload remains live."
+    explanation: "This is a memory-capacity blocker because slicing a bytes-like payload copies the window while the multi-gigabyte original is still live, potentially doubling peak residency and triggering OOM. Use memoryview or streaming reads, release ownership promptly, and measure peak memory rather than only final object size."
   },
   {
     id: "space-gather", levelId: 8, title: "All remote responses remain live together",
@@ -712,7 +712,7 @@ const FINAL_TEST_QUESTIONS = [
       "Convert responses to a tuple because tuples retain less memory than lists containing the same objects.",
       "Sort URLs by expected response size so large responses occupy adjacent memory locations."
     ], correctIndex: 1,
-    explanation: "Gather retains every completed response until the slowest task finishes and processing begins."
+    explanation: "At the stated sizes this is a reliability blocker: gather retains every result until all fetches complete, so peak memory scales with the full response set. Bound concurrency and process completed tasks or batches incrementally, while defining ordering, cancellation, retry, and backpressure behavior and measuring peak memory."
   },
   {
     id: "architecture-global", levelId: 9, title: "Request state leaks through a module singleton",
@@ -724,7 +724,7 @@ const FINAL_TEST_QUESTIONS = [
       "Pass request-scoped context explicitly or use a correctly scoped context mechanism instead of shared mutable state.",
       "Move current_account into a separate configuration module so business code no longer owns the singleton."
     ], correctIndex: 2,
-    explanation: "A mutable process global has no request isolation and can mix tenant state under concurrency."
+    explanation: "Treat this as a security blocker because a mutable process singleton has no request isolation, allowing an interleaving to build one tenant's report with another tenant's account. Pass context explicitly or use a correctly scoped mechanism, and prove isolation with a forced-overlap test; assignment locks or cleanup do not cover later reads."
   },
   {
     id: "concurrency-lock-order", levelId: 9, title: "Two transfer paths acquire locks in opposite order",
@@ -736,7 +736,7 @@ const FINAL_TEST_QUESTIONS = [
       "Acquire whichever account lock is currently available first, then wait for the other to reduce average contention.",
       "Retry path B after timeout because repeated attempts eventually eliminate every deadlock schedule."
     ], correctIndex: 1,
-    explanation: "Opposite nested lock order permits each path to hold one lock while waiting forever for the other."
+    explanation: "This is an availability blocker because opposite acquisition order permits a circular wait that can stall both transfers and exhaust workers under load. Derive one stable global order from immutable account keys, keep the critical section narrow, and test the opposing transfer schedule with deadlock and contention telemetry."
   },
   {
     id: "reliability-schema", levelId: 10, title: "A required field breaks mixed event versions",
@@ -748,7 +748,7 @@ const FINAL_TEST_QUESTIONS = [
       "Infer region from order_id and keep it required so consumers need no transitional state.",
       "Introduce the field additively, update writers and tolerant readers, measure adoption, then enforce it."
     ], correctIndex: 3,
-    explanation: "A newly required field rejects old-shape events during an unavoidable mixed-version period."
+    explanation: "Prioritize deployment compatibility because queued events and independently deployed services guarantee a mixed-version window; making region required immediately can halt consumers and grow backlog. Use an expand-migrate-contract rollout with tolerant readers, adoption and dead-letter metrics, rollback criteria, and enforcement only after old shapes drain."
   },
   {
     id: "reliability-secrets", levelId: 10, title: "Diagnostic logs become a credential store",
@@ -757,10 +757,10 @@ const FINAL_TEST_QUESTIONS = [
     options: [
       "Lower the event to debug because production systems never collect or export debug logs.",
       "Hash every header value so operators can correlate credentials without seeing their original text.",
-      "Allowlist safe structured metadata and exclude authorization, cookies, and other secrets before logging.",
-      "Shorten log retention because an exposed bearer token is safe after the log entry expires."
-    ], correctIndex: 2,
-    explanation: "Open-ended header logging can persist reusable secrets outside their intended security boundary."
+      "Shorten log retention because bearer tokens become safe once the corresponding log entry expires.",
+      "Allowlist safe structured metadata and exclude authorization, cookies, and other secrets before logging."
+    ], correctIndex: 3,
+    explanation: "This is a security blocker because open-ended header logging copies reusable credentials into a broad, long-lived access domain; log level and retention do not remove the exposure. Allowlist safe structured fields and redact at the logging boundary, test representative secrets, restrict access, and rotate credentials if exposure already occurred."
   }
 ];
 

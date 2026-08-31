@@ -11,7 +11,7 @@ export const QUESTION_ADDITIONS = {
       code: "def valid_score(score, minimum, maximum):\n    return score >= minimum <= maximum",
       question: "Which review identifies the behavioral defect?",
       hint: "Expand the chained comparison into the two comparisons Python actually evaluates.",
-      answer: "score is never compared with maximum, so oversized values pass. Use minimum <= score <= maximum.",
+      answer: "score is never compared with maximum, so oversized values pass. Compare the value with both bounds: minimum <= score <= maximum.",
       distractors: [
         wrong("Replace the chained expression with min(score, maximum) >= minimum so values above the maximum are clamped before validation.", "Clamping changes invalid input into valid input. Validation should reject a score above the maximum rather than silently rewriting the value."),
         wrong("Convert all three values to float before comparing so integer and decimal configuration values follow one numeric comparison path.", "Python already compares compatible integer and floating-point values numerically. Conversion does not add the missing upper-bound comparison."),
@@ -29,7 +29,7 @@ export const QUESTION_ADDITIONS = {
       code: "def throttle_delay(config):\n    return config.get(\"delay_seconds\") or 30",
       question: "What is the strongest review comment?",
       hint: "Ask whether every falsy value means the key was absent.",
-      answer: "The or fallback replaces valid 0 with 30. Apply the default only when the retrieved value is None.",
+      answer: "The or fallback replaces explicit 0 with 30. Default only when the key is absent or its value is None, as the contract defines.",
       distractors: [
         wrong("Require delay_seconds to be positive in every environment so the current or fallback can safely normalize zero to the default delay.", "That changes the stated contract: zero deliberately disables throttling in the test environment and must not be treated as invalid."),
         wrong("Use config.setdefault('delay_seconds', 30) and return its result so the default is stored for later calls as well as returned here.", "setdefault preserves an existing zero, but it also mutates caller-owned configuration merely to read a value, creating an unnecessary side effect."),
@@ -47,7 +47,7 @@ export const QUESTION_ADDITIONS = {
       code: "def with_region(base, region):\n    result = base.copy()\n    result[\"routing\"][\"regions\"].append(region)\n    return result",
       question: "Which comment catches the ownership problem?",
       hint: "A dictionary copy duplicates only the outer container.",
-      answer: "dict.copy leaves the nested regions list shared. Copy or rebuild that nested path before appending.",
+      answer: "dict.copy leaves routing and regions shared, so this call mutates the base configuration. Rebuild the mutable path before appending.",
       distractors: [
         wrong("Replace append with list concatenation on the current nested list because concatenation never mutates either dictionary object directly.", "Assigning a new concatenated list could work only if it is written back to a copied routing dictionary; the current nested routing object is still shared."),
         wrong("Freeze the returned dictionary with MappingProxyType so callers cannot add another region after this helper completes.", "Making the return read-only does not undo the mutation already made through the nested list shared with the base configuration."),
@@ -56,7 +56,7 @@ export const QUESTION_ADDITIONS = {
       correctIndex: 1,
       explanation: "A shallow dictionary copy creates a new outer mapping but preserves references to its nested dictionaries and lists.",
       principle: "When copying nested mutable data, identify the exact mutation path and establish ownership at every mutable level along that path. A shallow copy protects only the outer container and is insufficient when a nested value will change.",
-      correctedCode: "from copy import deepcopy\n\ndef with_region(base, region):\n    result = deepcopy(base)\n    result[\"routing\"][\"regions\"].append(region)\n    return result"
+      correctedCode: "def with_region(base, region):\n    return {\n        **base,\n        \"routing\": {\n            **base[\"routing\"],\n            \"regions\": [*base[\"routing\"][\"regions\"], region],\n        },\n    }"
     },
     {
       id: "basics-exhausted-iterator",
@@ -101,7 +101,7 @@ export const QUESTION_ADDITIONS = {
       code: "def can_delete(role):\n    if role == \"admin\" or \"owner\":\n        return True\n    return False",
       question: "Which comment protects authorization?",
       hint: "Evaluate the second operand of or without assuming another comparison.",
-      answer: "The string 'owner' is truthy, so the condition grants every role access. Compare both operands or use membership in an allowed-role set.",
+      answer: "The bare 'owner' string is always truthy, granting every role access. Compare both roles or use membership in an allowed-role set.",
       distractors: [
         wrong("Normalize role with lower before this condition because an uppercase ADMIN value currently bypasses the authorized branch.", "Case normalization may define accepted input, but the current branch is entered for every value, including completely unauthorized roles."),
         wrong("Change or to and so a role must equal admin while the owner string remains truthy, limiting deletion to administrators.", "That happens to restrict access to admin but silently removes owners from the stated policy and still relies on a bare truthy string."),
@@ -119,7 +119,7 @@ export const QUESTION_ADDITIONS = {
       code: "ALLOWED_ROLES = (\"admin\")\n\ndef allowed(role):\n    return role in ALLOWED_ROLES",
       question: "What subtle behavior should the review call out?",
       hint: "A one-item tuple needs punctuation in addition to parentheses.",
-      answer: "Without a trailing comma, ALLOWED_ROLES is a string and in performs substring matching. Define ('admin',) or a set for exact role membership.",
+      answer: "ALLOWED_ROLES is a string, so in performs substring matching. Add the trailing comma or use a set for exact role membership.",
       distractors: [
         wrong("Replace the tuple with a list because membership tests on tuples compare object identity while lists compare string values.", "Tuple and list membership both use equality for these strings. The defect is that the current expression creates no tuple at all."),
         wrong("Keep the current constant but compare role.lower() in ALLOWED_ROLES so mixed-case administrators are accepted consistently.", "Normalization does not change substring behavior; short inputs such as 'min' would still be accepted as part of the admin string."),
@@ -157,7 +157,7 @@ export const QUESTION_ADDITIONS = {
       code: "user = len(active_users)\nif user > plan.limit:\n    raise CapacityError()",
       question: "Which naming change prevents misuse?",
       hint: "Ask what type and unit a reader expects from the singular noun user.",
-      answer: "user is a count, not an object. Rename it active_user_count so its type and population are explicit.",
+      answer: "user is an integer count, not a user object. Rename it active_user_count so both the population and quantity are explicit.",
       distractors: [
         wrong("Rename plan.limit to max because the comparison already shows that the value is an upper bound for the current account.", "max is less specific and leaves the misleading user variable unchanged; it also hides what resource the maximum limits."),
         wrong("Rename active_users to users because the len call already communicates that only the collection size matters below.", "Dropping active would erase an important filter state and still leave a number named as though it were one user object."),
@@ -175,7 +175,7 @@ export const QUESTION_ADDITIONS = {
       code: "def get_invoice(order):\n    invoice = build_invoice(order)\n    email_invoice(invoice)\n    return invoice",
       question: "What contract problem should the review surface?",
       hint: "A caller reading get_invoice expects retrieval, not an external action.",
-      answer: "get_invoice hides an email side effect. Separate invoice creation from sending so preview calls remain read-only.",
+      answer: "get_invoice unexpectedly sends email, so a preview can notify customers twice. Separate the read/build path from the send command.",
       distractors: [
         wrong("Rename email_invoice to notify_customer because the current helper name exposes the transport rather than the business outcome.", "That rename may improve the lower-level command, but callers of get_invoice would still have no warning that any notification occurs."),
         wrong("Rename get_invoice to build_and_return_invoice; the email can remain because the new name makes construction explicit.", "The new name reveals construction but still hides the externally visible email side effect that preview callers must not trigger."),
@@ -193,7 +193,7 @@ export const QUESTION_ADDITIONS = {
       code: "order = repository.find_overdue(account_id)\nfor item in order:\n    notify(item)",
       question: "Which review most improves comprehension?",
       hint: "The variable's grammatical number should match its cardinality.",
-      answer: "order holds a collection. Rename it overdue_orders and use order for each element in the loop.",
+      answer: "order contains many results, hiding cardinality at call sites. Rename it overdue_orders and use order for each loop element.",
       distractors: [
         wrong("Rename item to overdue_order_item so the loop variable contains both the query state and its position in the returned collection.", "The element is an order rather than an order item, and the outer collection would remain misleadingly singular."),
         wrong("Rename repository to order_repository because every repository variable should include the entity type it loads.", "That may add context in a larger module, but it does not repair the direct mismatch between a many-valued result and its singular name."),
@@ -211,7 +211,7 @@ export const QUESTION_ADDITIONS = {
       code: "def expired(expires):\n    return expires < datetime.now()",
       question: "What should the names make explicit?",
       hint: "A timestamp boundary needs both meaning and timezone awareness.",
-      answer: "expires and now hide timezone assumptions. Use names such as expires_at_utc and now_utc with aware datetimes so the comparison contract is visible.",
+      answer: "The names hide timezone assumptions. Use aware datetimes named expires_at_utc and now_utc so incompatible clock values are obvious.",
       distractors: [
         wrong("Rename expired to is_old because the function compares temporal ordering rather than validating an explicit expiration status field.", "is_old is vaguer than expired and still fails to expose whether the timestamps use UTC, tenant time, or naive local time."),
         wrong("Rename expires to expiry_date because date is the standard suffix for every value that participates in a datetime comparison.", "The value appears to include a time of day, and date would misleadingly suggest day-level precision while leaving timezone unclear."),
@@ -229,7 +229,7 @@ export const QUESTION_ADDITIONS = {
       code: "def is_valid(document):\n    return bool(document.title and document.body)",
       question: "Which naming issue creates authorization risk?",
       hint: "List the different kinds of validity a publishing caller might infer.",
-      answer: "is_valid checks only required content, but callers may infer permission and policy approval. Rename it has_required_content and keep authorization separate.",
+      answer: "is_valid proves content presence, not authorization or policy approval. Rename it has_required_content and keep publish checks separate.",
       distractors: [
         wrong("Rename document to draft because unpublished content should never be described with the final domain entity name before approval.", "The object may still correctly be a document. The dangerous ambiguity is the broad result name that overstates what was checked."),
         wrong("Rename body to content because a document body could otherwise be confused with an HTTP request body in service code.", "That local domain improvement does not prevent callers from treating a limited content check as complete publish validation."),
@@ -247,9 +247,9 @@ export const QUESTION_ADDITIONS = {
       code: "def normalize_tags(tags):\n    tags.sort()\n    return tags",
       question: "What should the review request?",
       hint: "The name does not tell callers that their list order will change.",
-      answer: "normalize_tags sounds like a transformation but mutates caller-owned data. Return a sorted copy or rename it to normalize_tags_in_place and document ownership.",
+      answer: "The name hides mutation of caller-owned data. Return sorted(tags), or explicitly name and document an in-place operation.",
       distractors: [
-        wrong("Rename tags to mutable_tags so every caller can infer from the parameter name that the list will be sorted directly.", "A parameter name inside the implementation is not visible at every call site and does not provide a clear function-level mutation contract."),
+        wrong("Rename tags to mutable_tags so the parameter advertises caller-owned mutation while retaining the in-place sort for efficiency.", "A parameter name inside the implementation is not visible at every call site and does not provide a clear function-level mutation contract."),
         wrong("Rename sort to stable_sort because preserving equal-item order is the important behavioral property of normalization.", "Python's sort is already stable, and an invented method name would not reveal that the caller's list is modified in place."),
         wrong("Rename the function sorted_tags but retain the in-place sort because the returned value is guaranteed to be ordered.", "sorted_tags describes the result while still concealing mutation of the input, which is the surprising behavior callers need to know.")
       ],
@@ -261,11 +261,11 @@ export const QUESTION_ADDITIONS = {
     {
       id: "naming-generic-abbreviations",
       title: "The review requires decoding every variable",
-      context: "The function converts an order total from dollars to cents before charging a payment provider.",
+      context: "order.total_dollars is an exact Decimal amount with at most two fractional digits; the provider accepts integer cents.",
       code: "def charge(o):\n    v = o.total * 100\n    p = gateway.charge(v)\n    return p",
       question: "Which rename provides the most safety?",
       hint: "Names at a money boundary should expose both domain meaning and units.",
-      answer: "v hides that the value is a monetary amount in cents. Use amount_cents and a result name such as payment so unit conversion and provider output are reviewable.",
+      answer: "v hides both meaning and units. Rename it amount_cents, convert deliberately to int, and name the provider result payment.",
       distractors: [
         wrong("Rename o to obj because the current single letter does not reveal that the parameter is a Python object passed from another layer.", "obj remains generic and discards the useful order domain. It does nothing to expose the high-risk monetary unit conversion."),
         wrong("Rename p to response because every gateway call returns a response object whose fields must be checked by the caller.", "response is somewhat clearer, but payment is more domain-specific and the amount variable still conceals the cents contract."),
@@ -274,7 +274,7 @@ export const QUESTION_ADDITIONS = {
       correctIndex: 3,
       explanation: "Generic abbreviations conceal both the monetary unit and the meaning of the provider result at a high-risk boundary.",
       principle: "At financial, timing, storage, and protocol boundaries, names should carry domain meaning and units rather than rely on nearby arithmetic. Explicit names let reviewers detect incompatible values without reconstructing every assignment.",
-      correctedCode: "def charge(order):\n    amount_cents = order.total_dollars * 100\n    payment = gateway.charge(amount_cents)\n    return payment"
+      correctedCode: "def charge(order):\n    amount_cents = int(order.total_dollars * 100)\n    payment = gateway.charge(amount_cents)\n    return payment"
     },
     {
       id: "naming-id-kind",
@@ -283,7 +283,7 @@ export const QUESTION_ADDITIONS = {
       code: "def suspend(id, account_id):\n    audit.log(id, account_id)\n    repository.suspend(account_id, id)",
       question: "What naming correction prevents argument swaps?",
       hint: "Two values share a representation but identify different entities.",
-      answer: "id does not say which entity it identifies and can be swapped with account_id. Rename it user_id and keep argument order consistent across calls.",
+      answer: "The bare id can be swapped with account_id. Rename it user_id and use consistent keyword arguments at each call.",
       distractors: [
         wrong("Rename account_id to parent_id because the account owns the user and therefore acts as the parent in repository lookups.", "parent_id replaces a precise domain entity with a structural relationship and leaves the completely ambiguous id parameter unchanged."),
         wrong("Rename both parameters to first_id and second_id so their call order is visible wherever the function is invoked.", "Position labels do not carry domain meaning and make swaps more likely when another function expects the opposite positional order."),
@@ -303,7 +303,7 @@ export const QUESTION_ADDITIONS = {
       code: "def run_reports(start_day, end_day):\n    for offset in range((end_day - start_day).days):\n        run_report(start_day + timedelta(days=offset))",
       question: "Which review matches the boundary contract?",
       hint: "Try a range where start_day and end_day are the same date.",
-      answer: "range excludes the end date, and a one-day interval runs nothing. Iterate through days + 1.",
+      answer: "The exclusive stop skips end_day and an equal-date range. Iterate through days + 1 to include both contract boundaries.",
       distractors: [
         wrong("Start range at 1 so the loop avoids processing start_day twice when consecutive report windows share a boundary date.", "The stated contract includes start_day for each call. Starting at one would skip the first date and still not include the end date."),
         wrong("Replace the range with while current_day < end_day so the boundary rule is visible without converting dates to integers.", "A strict less-than loop still excludes the inclusive end date. The control structure changes, but the off-by-one contract does not."),
@@ -321,7 +321,7 @@ export const QUESTION_ADDITIONS = {
       code: "def send_all(recipients, templates):\n    for recipient, template in zip(recipients, templates):\n        send(recipient, template)",
       question: "What data-loss risk should the review identify?",
       hint: "Ask what zip does when its inputs have different lengths.",
-      answer: "zip silently drops extra recipients. Validate equal lengths or use zip(strict=True).",
+      answer: "zip stops at the shorter input and can leave recipients unsent. Validate equal lengths or use zip(strict=True) on this pairing.",
       distractors: [
         wrong("Convert both inputs to sets before zipping so duplicate recipients and duplicate templates cannot create repeated sends.", "Sets discard ordering and do not align related elements; they also do nothing to detect that one input has more items than the other."),
         wrong("Use enumerate around zip and log the final index so operations can later determine how many recipient-template pairs were processed.", "A count can reveal a mismatch only if it is compared with both expected lengths; logging alone still permits silent skipped recipients."),
@@ -339,7 +339,7 @@ export const QUESTION_ADDITIONS = {
       code: "def fetch(max_retries=3):\n    for attempt in range(max_retries):\n        try:\n            return remote.fetch()\n        except TransientError:\n            pass\n    raise Unavailable()",
       question: "Which boundary bug changes the resilience policy?",
       hint: "Separate the initial attempt from the number of retries allowed after it.",
-      answer: "Three retries permit four total calls. Iterate max_retries + 1 times and stop after the last failure.",
+      answer: "max_retries=3 permits four calls: one attempt plus three retries. Loop max_retries + 1 times and preserve the final failure as cause.",
       distractors: [
         wrong("Start the range at 1 so attempt numbers correspond to human-readable retry counts and the first failure is recorded as retry one.", "Changing labels does not add the missing fourth total attempt; range(1, 3) would actually reduce the number of executions."),
         wrong("Rename max_retries to max_attempts and keep the loop because changing the setting contract is safer than adding another provider request.", "That is a possible product decision, but it silently contradicts the explicitly stated retries contract instead of implementing it."),
@@ -348,7 +348,7 @@ export const QUESTION_ADDITIONS = {
       correctIndex: 1,
       explanation: "Retries count work after the initial attempt. A maximum of three retries therefore permits up to four total calls.",
       principle: "Keep attempts and retries as separate quantities in names, metrics, and loop bounds. Write out the sequence for zero and one retry so the initial operation and every permitted repeat are counted exactly once.",
-      correctedCode: "def fetch(max_retries=3):\n    for attempt in range(max_retries + 1):\n        try:\n            return remote.fetch()\n        except TransientError:\n            if attempt == max_retries:\n                raise Unavailable()"
+      correctedCode: "def fetch(max_retries=3):\n    for attempt in range(max_retries + 1):\n        try:\n            return remote.fetch()\n        except TransientError as error:\n            if attempt == max_retries:\n                raise Unavailable() from error"
     },
     {
       id: "loops-early-return",
@@ -357,7 +357,7 @@ export const QUESTION_ADDITIONS = {
       code: "def has_overdue(invoices):\n    for invoice in invoices:\n        return invoice.is_overdue\n    return False",
       question: "What should block this loop?",
       hint: "Trace a collection whose first invoice is current and second invoice is overdue.",
-      answer: "The return inside the loop examines only the first invoice. Return True when an overdue invoice is found, then return False after every invoice has been checked.",
+      answer: "The loop returns after the first invoice. Return True only when an overdue invoice is found, and return False after the full scan.",
       distractors: [
         wrong("Sort invoices by due date before the loop so the invoice most likely to be overdue is always checked first.", "Sorting changes performance and may often mask the defect, but the function would still inspect only one invoice rather than guarantee any-match behavior."),
         wrong("Replace return with yield so callers can iterate over every invoice's overdue status and decide whether the account is delinquent.", "That changes the function from a Boolean predicate into a generator and shifts its promised decision to every caller."),
@@ -375,7 +375,7 @@ export const QUESTION_ADDITIONS = {
       code: "def remove_expired(cache, now):\n    for key in cache:\n        if cache[key].expires_at <= now:\n            del cache[key]",
       question: "Which review catches the runtime failure?",
       hint: "The dictionary's size changes while its live iterator is active.",
-      answer: "Deleting keys changes dictionary size during iteration and raises RuntimeError. Iterate over a snapshot of keys or build a filtered replacement.",
+      answer: "Deleting changes dictionary size during live iteration and raises RuntimeError. Traverse a key snapshot or build a filtered mapping.",
       distractors: [
         wrong("Iterate over cache.values instead because removing by key is safe when the loop itself exposes only value objects.", "A values view is also live, and changing dictionary size during its iteration still raises a runtime error; the key is also needed for deletion."),
         wrong("Catch RuntimeError around del and continue so entries removed before the size change remain cleaned up even if later keys are skipped.", "The iterator becomes invalid after mutation. Swallowing the error produces partial, unpredictable cleanup and can leave expired entries behind."),
@@ -411,7 +411,7 @@ export const QUESTION_ADDITIONS = {
       code: "for row_number, row in enumerate(rows, start=1):\n    if invalid(row):\n        rejected.append(rows[row_number])",
       question: "Which review identifies the indexing defect?",
       hint: "The display number and list index use different coordinate systems.",
-      answer: "row_number is one-based, so using it as a list index skips the invalid row and can exceed the list. Append row directly or keep a separate zero-based index.",
+      answer: "row_number is one-based but list indexes are zero-based, so this selects the next row or raises. Append the row already in hand.",
       distractors: [
         wrong("Remove start=1 so error messages report native list indexes and rejected rows always align with the same number.", "That could align indexes but degrades the stated one-based reporting contract; using the current row avoids coupling display numbering to access."),
         wrong("Subtract one only when row_number equals len(rows) so the final invalid row does not raise IndexError.", "Every one-based number is offset from the corresponding zero-based index, not only the final element; earlier rows are also misclassified."),
@@ -425,11 +425,11 @@ export const QUESTION_ADDITIONS = {
     {
       id: "loops-pagination-token",
       title: "A repeated pagination token",
-      context: "The provider returns next_token=None after the final page and may return an empty page before that.",
+      context: "page.token echoes the request cursor, page.next_token is the continuation cursor, and an empty page can occur before next_token becomes None.",
       code: "def all_events():\n    token = None\n    while True:\n        page = api.list_events(token=token)\n        if not page.items:\n            break\n        yield from page.items\n        token = page.token",
       question: "What pagination assumption is unsafe?",
       hint: "Distinguish the token used for this request from the token for the next request.",
-      answer: "Assigning page.token may reuse the current request token instead of advancing. Use the documented next_token and terminate based on that cursor contract, not item emptiness alone.",
+      answer: "The loop reuses page.token and treats empty pages as final. Use next_token, stop on None, and reject a cursor that does not advance.",
       distractors: [
         wrong("Initialize token to an empty string because providers generally reserve None for an invalid missing parameter rather than the first page.", "The provider contract must define the initial cursor; changing it speculatively does not repair use of the wrong response field."),
         wrong("Move the token assignment before yield from so generator suspension cannot cause the same page to be requested after iteration resumes.", "Local assignment persists across generator suspension. Ordering around yield does not help if the assigned field is the current token rather than next_token."),
@@ -438,7 +438,7 @@ export const QUESTION_ADDITIONS = {
       correctIndex: 1,
       explanation: "Pagination must advance using the provider's continuation field. Item emptiness is not always equivalent to completion.",
       principle: "Model pagination as a state transition from the request cursor to the documented next cursor. Stop only on the provider's explicit terminal signal, and test repeated, empty, partial, and final pages for forward progress.",
-      correctedCode: "def all_events():\n    token = None\n    while True:\n        page = api.list_events(token=token)\n        yield from page.items\n        token = page.next_token\n        if token is None:\n            break"
+      correctedCode: "def all_events():\n    token = None\n    while True:\n        page = api.list_events(token=token)\n        yield from page.items\n        next_token = page.next_token\n        if next_token is None:\n            break\n        if next_token == token:\n            raise PaginationError(\"cursor did not advance\")\n        token = next_token"
     }
   ],
   4: [
@@ -503,7 +503,7 @@ export const QUESTION_ADDITIONS = {
       code: "DEFAULT_REGION = load_region()\n\ndef route(order, region=DEFAULT_REGION):\n    return send(order, region)",
       question: "What timing behavior is hidden in the signature?",
       hint: "Default argument expressions run when the function is defined.",
-      answer: "region captures DEFAULT_REGION at function definition, so later configuration changes are ignored. Use None and resolve the current default inside each call.",
+      answer: "The default captures DEFAULT_REGION once, so later changes are ignored. Resolve the current value inside each route call.",
       distractors: [
         wrong("Declare DEFAULT_REGION global inside route so Python refreshes the default expression whenever the module variable changes.", "global affects assignment scope inside a function; it does not cause an already evaluated default argument to be recalculated."),
         wrong("Reload the module after configuration changes so Python defines route again with a new default region value.", "Module reload is a fragile operational workaround that can duplicate state and does not provide a clear per-call configuration contract."),
@@ -535,11 +535,11 @@ export const QUESTION_ADDITIONS = {
     {
       id: "functions-generator-reuse",
       title: "A validation pass empties the input",
-      context: "events may be a generator from a streaming parser and must all be stored after validation.",
+      context: "events may be a generator from a streaming parser; the request contract caps a batch at 10,000 events, all of which must be validated before storage.",
       code: "def save_events(events):\n    if any(event.invalid for event in events):\n        raise ValueError(\"invalid event\")\n    repository.save_all(events)",
       question: "What state transition should the review call out?",
       hint: "any may stop early, but it still advances a one-pass input.",
-      answer: "Validation advances generator inputs, so persistence sees only the remainder. Materialize once under a size bound.",
+      answer: "Validation consumes the generator, so storage sees only a suffix. Materialize the bounded batch once, then validate and store it.",
       distractors: [
         wrong("Replace any with all so validation traverses the entire generator before save_all and therefore leaves it positioned consistently.", "Traversing the entire generator leaves it fully exhausted; consistency does not make the events available for the subsequent save."),
         wrong("Call iter(events) separately for validation and persistence so each consumer receives its own iterator object over the same source.", "For generator inputs, iter returns the same object and current position. It does not duplicate or rewind the stream."),
@@ -557,7 +557,7 @@ export const QUESTION_ADDITIONS = {
       code: "class Registry:\n    def __init__(self):\n        self._plugins = []\n\n    def plugins(self):\n        return self._plugins",
       question: "Which ownership problem should be raised?",
       hint: "A caller can append to the returned list without calling a Registry command.",
-      answer: "plugins returns the registry's mutable internal list, so callers can bypass validation and change state. Return an immutable view or a defensive copy.",
+      answer: "plugins exposes the registry's mutable list, letting callers bypass validation. Return an immutable snapshot or defensive copy.",
       distractors: [
         wrong("Rename _plugins to plugins because returning the field publicly means the leading underscore no longer provides useful encapsulation.", "Removing the convention documents exposure but does not preserve the controlled-registration contract or prevent invalid mutation."),
         wrong("Add a lock around the return statement so concurrent callers cannot obtain the internal list at the same instant.", "Once a caller has the reference, it can mutate the list after the lock is released. Synchronizing retrieval does not restore ownership."),
@@ -575,7 +575,7 @@ export const QUESTION_ADDITIONS = {
       code: "def first_line(path):\n    handle = open(path)\n    return handle.readline()",
       question: "What resource-state issue should the review identify?",
       hint: "The function returns without explicitly closing the opened handle.",
-      answer: "The file is never deterministically closed, so repeated calls can exhaust descriptors. Use a with block so cleanup runs on success and exceptions.",
+      answer: "The handle is not deterministically closed, so repeated calls can exhaust descriptors. Use with for cleanup on every path.",
       distractors: [
         wrong("Store handle in a module-level cache so later calls for the same path reuse one descriptor instead of repeatedly opening files.", "Cached handles can become stale, retain descriptors indefinitely, and require their own lifecycle; they do not establish safe ownership."),
         wrong("Call handle.close after the return statement so the cleanup remains visually adjacent to the read without changing the result path.", "Code after return is unreachable, so the descriptor would remain open exactly as it does now."),
@@ -649,7 +649,7 @@ export const QUESTION_ADDITIONS = {
       code: "def customer(customer_id):\n    try:\n        return provider.fetch(customer_id)\n    except (ProviderTimeout, ProviderNotFound):\n        raise CustomerNotFound(customer_id)",
       question: "What classification bug changes client behavior?",
       hint: "One exception is uncertain availability; the other is a definitive business result.",
-      answer: "A timeout does not prove the customer is absent. Translate not-found separately and propagate or map the timeout to a retryable availability error.",
+      answer: "A timeout leaves existence unknown. Map not-found separately and preserve timeout as a retryable availability failure for clients.",
       distractors: [
         wrong("Map both provider failures to CustomerUnavailable so clients retry until either the customer appears or the provider recovers.", "A confirmed not-found result is not transient and should not trigger retries that waste capacity and delay a valid 404 response."),
         wrong("Return None for both exceptions so callers can use one falsy check instead of depending on provider-specific error classes.", "None still conflates uncertain provider availability with confirmed absence and makes correct retry behavior harder to express."),
@@ -667,7 +667,7 @@ export const QUESTION_ADDITIONS = {
       code: "async def upload_all(files):\n    results = await asyncio.gather(\n        *(upload(file) for file in files),\n        return_exceptions=True,\n    )\n    mark_complete(results)",
       question: "Which review prevents false success?",
       hint: "return_exceptions changes whether gather raises or returns failures.",
-      answer: "return_exceptions=True places failures inside results, but the code marks the batch complete without checking them. Inspect and handle every exception or let gather fail.",
+      answer: "gather returns exceptions as data here, yet the batch is marked complete. Reject exception results explicitly or let gather raise.",
       distractors: [
         wrong("Replace gather with create_task for each upload so exceptions remain attached to their tasks instead of appearing in the result list.", "Unawaited task exceptions can be lost or logged later, and the batch still needs an explicit policy before it can be marked complete."),
         wrong("Filter falsy values from results before mark_complete because failed coroutine results are represented as None by asyncio.gather.", "With return_exceptions enabled, failures are exception objects, which are truthy; a falsy filter would neither detect nor classify them."),
@@ -685,7 +685,7 @@ export const QUESTION_ADDITIONS = {
       code: "def read_document(user, document_id):\n    try:\n        return private_store.read(user, document_id)\n    except Exception:\n        return public_store.summary(document_id)",
       question: "What security-sensitive error handling is wrong?",
       hint: "Permission denied and not found require different fallback decisions.",
-      answer: "The broad fallback converts authorization and infrastructure failures into public access. Fall back only on the explicit private-not-found result and propagate denials.",
+      answer: "Catching Exception turns denials and outages into fallback access. Catch only PrivateDocumentNotFound; propagate the rest.",
       distractors: [
         wrong("Log the caught exception before returning the public summary so security teams can detect when the fallback is used unexpectedly.", "Observability does not prevent the disclosure; unauthorized callers would still receive data after a permission failure."),
         wrong("Check that the public summary contains no body field so the fallback cannot expose the complete private document contents.", "Even metadata or a summary may be sensitive, and the core defect is treating denied access as permission to use another source."),
@@ -703,7 +703,7 @@ export const QUESTION_ADDITIONS = {
       code: "def refund(payment_id, amount):\n    for _ in range(3):\n        try:\n            return provider.refund(payment_id, amount)\n        except TimeoutError:\n            continue\n    raise RefundUnavailable()",
       question: "Which failure ambiguity must be addressed?",
       hint: "A response timeout does not prove the provider did no work.",
-      answer: "Retrying an uncertain refund without an idempotency key can issue it multiple times. Create a stable operation key and reconcile the provider result before repeating.",
+      answer: "The refund outcome is unknown after timeout. Reuse one provider idempotency key across attempts and reconcile by that same key.",
       distractors: [
         wrong("Reduce the loop to one retry because a second duplicate refund is acceptable but three attempts create excessive financial exposure.", "Any duplicate refund violates the contract. A smaller retry count reduces probability but does not make the operation safe."),
         wrong("Retry only when the timeout occurs in under one second because a fast failure is more likely to happen before provider processing begins.", "Client-observed duration does not establish whether the remote service committed the operation; timing is not an idempotency guarantee."),
@@ -712,7 +712,7 @@ export const QUESTION_ADDITIONS = {
       correctIndex: 3,
       explanation: "The provider's outcome is unknown after a timeout. Reissuing the refund as a new operation can apply the financial side effect again.",
       principle: "Retry an operation with side effects only when it is idempotent or carries a stable idempotency key across every attempt. When the remote outcome is uncertain, reconcile by operation identity before issuing new work.",
-      correctedCode: "def refund(payment_id, amount, operation_id):\n    return retry_transient(\n        lambda: provider.refund(\n            payment_id, amount, idempotency_key=operation_id\n        )\n    )"
+      correctedCode: "def refund(payment_id, amount, operation_id):\n    return retry_transient(\n        lambda: provider.refund(\n            payment_id, amount, idempotency_key=operation_id\n        ),\n        attempts=3,\n    )"
     },
     {
       id: "errors-lost-cause",
@@ -795,7 +795,7 @@ export const QUESTION_ADDITIONS = {
       code: "def test_permissions(user):\n    assert list(user.permissions()) == [\"read\", \"write\", \"share\"]",
       question: "What is over-specified by this assertion?",
       hint: "The contract guarantees membership, not iteration order.",
-      answer: "The list equality invents an ordering contract and can fail for equivalent results. Compare sets or otherwise assert membership and cardinality.",
+      answer: "List equality invents an order contract. Compare membership and cardinality so duplicates and missing permissions still fail.",
       distractors: [
         wrong("Sort the expected list but leave the actual result untouched so reviewers can see the canonical permission ordering in the test.", "Sorting only one side does not remove the accidental order dependency and can still fail for any different valid iteration order."),
         wrong("Change permissions to return a list in this exact order because deterministic APIs are always easier for callers and tests to consume.", "That expands the production contract solely to satisfy a brittle test and may add work that no caller requires."),
@@ -804,7 +804,7 @@ export const QUESTION_ADDITIONS = {
       correctIndex: 3,
       explanation: "Converting an unordered collection to a list and comparing sequence equality requires an order the API never promised.",
       principle: "Match the assertion shape to the contract: sequences for ordered results, sets for unordered membership, and multisets when duplicate counts matter. Extra precision in a test is harmful when it constrains behavior users do not rely on.",
-      correctedCode: "def test_permissions(user):\n    assert set(user.permissions()) == {\"read\", \"write\", \"share\"}"
+      correctedCode: "def test_permissions(user):\n    actual = list(user.permissions())\n    assert len(actual) == 3\n    assert set(actual) == {\"read\", \"write\", \"share\"}"
     },
     {
       id: "tests-broad-exception",
@@ -816,7 +816,7 @@ export const QUESTION_ADDITIONS = {
       answer: "The broad exception assertion passes for unrelated defects. Assert DuplicateEmailError and verify its normalized-email context.",
       distractors: [
         wrong("Remove pytest.raises and assert the returned user is None because duplicate registration is a normal invalid-input outcome.", "That changes the documented exception contract and can make callers overlook a failed registration as an ordinary missing value."),
-        wrong("Keep Exception but assert that str(error) contains duplicate so the test remains independent of the concrete error class.", "Message text is brittle, and unrelated exceptions can contain the word; the domain type is an intentional part of the contract."),
+        wrong("Capture Exception as error and assert that its message contains duplicate so the test remains independent of the concrete error class.", "Message text is brittle, and unrelated exceptions can contain the word; the domain type is an intentional part of the contract."),
         wrong("Mock the repository to raise a generic exception so the test no longer depends on preexisting duplicate-email fixture data.", "Forcing a generic infrastructure error makes the test even less representative of the required domain translation." )
       ],
       correctIndex: 2,
@@ -863,11 +863,11 @@ export const QUESTION_ADDITIONS = {
     {
       id: "tests-concurrency-sleep",
       title: "A race test that only hopes for overlap",
-      context: "Two workers must not both create the same idempotency record.",
+      context: "Two workers must not both create the same idempotency record; one should report created and the other duplicate.",
       code: "def test_create_once(service):\n    first = Thread(target=service.create_once, args=(\"key\",))\n    second = Thread(target=service.create_once, args=(\"key\",))\n    first.start(); second.start()\n    time.sleep(0.1)\n    assert repository.count(\"key\") == 1",
       question: "What makes this concurrency test unreliable?",
       hint: "Sleeping does not prove either thread reached the contested operation.",
-      answer: "The test neither joins threads nor controls their interleaving, so it can assert too early without exercising the race. Use barriers or events and join both workers.",
+      answer: "The test neither controls the race nor observes worker failures. Force the contested interleaving, await both outcomes, and assert one creation and one duplicate.",
       distractors: [
         wrong("Increase the sleep to one second so both threads have enough time to finish on slower continuous-integration machines.", "More waiting reduces but never removes scheduler uncertainty and still does not force both operations through the race window."),
         wrong("Run the same test one hundred times so a naturally occurring interleaving eventually exposes duplicate insertion.", "Repetition makes the suite slower and probabilistic; a passing run still cannot prove that the contested interleaving occurred."),
@@ -876,7 +876,7 @@ export const QUESTION_ADDITIONS = {
       correctIndex: 1,
       explanation: "The assertion may run before either thread finishes, and the scheduler may serialize both calls so the intended race is never exercised.",
       principle: "Concurrency tests should coordinate the exact contested boundary with barriers, events, or controlled fakes and wait for every worker to finish. Wall-clock sleeps cannot establish a specific interleaving or completion state.",
-      correctedCode: "def test_create_once(service, barrier):\n    service.before_insert_barrier = barrier\n    threads = [Thread(target=service.create_once, args=(\"key\",)) for _ in range(2)]\n    for thread in threads: thread.start()\n    for thread in threads: thread.join()\n    assert repository.count(\"key\") == 1"
+      correctedCode: "def test_create_once(service, barrier):\n    service.before_insert_barrier = barrier\n    with ThreadPoolExecutor(max_workers=2) as pool:\n        futures = [pool.submit(service.create_once, \"key\") for _ in range(2)]\n        results = [future.result(timeout=2) for future in futures]\n    assert sorted(results) == [False, True]\n    assert repository.count(\"key\") == 1"
     }
   ],
   7: [
@@ -1042,7 +1042,7 @@ export const QUESTION_ADDITIONS = {
       correctIndex: 0,
       explanation: "asyncio.Queue defaults to maxsize=0, meaning unlimited capacity. Backlog grows with the rate difference between producer and consumer.",
       principle: "Every in-memory queue between components with independent rates needs an explicit capacity and overload policy. Bounded queues convert memory growth into backpressure that upstream code can observe and manage.",
-      correctedCode: "queue = asyncio.Queue(maxsize=1_000)\n\nasync def produce(stream):\n    async for event in stream:\n        await queue.put(event)"
+      correctedCode: "MAX_BUFFERED_EVENTS = 1_000  # derived from the worker memory budget\nqueue = asyncio.Queue(maxsize=MAX_BUFFERED_EVENTS)\n\nasync def produce(stream):\n    async for event in stream:\n        await queue.put(event)"
     },
     {
       id: "space-csv-materialization",
@@ -1087,7 +1087,7 @@ export const QUESTION_ADDITIONS = {
       code: "@lru_cache(maxsize=None)\ndef search(query):\n    return expensive_search(query)",
       question: "What production behavior should the review flag?",
       hint: "Every distinct argument becomes a retained cache entry.",
-      answer: "maxsize=None retains every unique query and result for process lifetime. Use a measured size bound and freshness policy.",
+      answer: "maxsize=None retains every unique query and result for process lifetime. Remove this low-hit cache or apply a measured bound plus an explicit freshness policy.",
       distractors: [
         wrong("Hash query before calling search so long user strings consume a fixed amount of memory as cache keys.", "Shorter keys do not bound the number or size of cached results, and hashing introduces collision and privacy-design questions."),
         wrong("Call search.cache_clear after every successful request so no stale result remains for a later user.", "Clearing after each call removes all caching benefit and is a fragile global side effect rather than a bounded policy."),
@@ -1096,12 +1096,12 @@ export const QUESTION_ADDITIONS = {
       correctIndex: 3,
       explanation: "maxsize=None disables LRU eviction. High-cardinality query keys cause the cache and all result objects to grow for the process lifetime.",
       principle: "A production cache needs explicit bounds for entry count or weight plus a freshness policy. Cardinality, value size, and request diversity determine memory risk more than whether caching improves a benchmark.",
-      correctedCode: "@ttl_cache(maxsize=2_000, ttl=300)\ndef search(query):\n    return expensive_search(query)"
+      correctedCode: "@lru_cache(maxsize=2_000)  # add invalidation if results can become stale\ndef search(query):\n    return expensive_search(query)"
     },
     {
       id: "space-tee-buffer",
       title: "One tee consumer lags behind",
-      context: "audit_events may contain millions of entries; validation finishes before archival begins.",
+      context: "audit_events may contain millions of independent entries; each event may be validated immediately before that same event is archived.",
       code: "def process(audit_events):\n    for_validation, for_archive = itertools.tee(audit_events, 2)\n    validate_all(for_validation)\n    archive_all(for_archive)",
       question: "Which hidden buffer can grow large?",
       hint: "tee must remember items consumed by one iterator until the other catches up.",
@@ -1120,7 +1120,7 @@ export const QUESTION_ADDITIONS = {
       id: "space-log-buffer",
       title: "All log lines wait in memory",
       context: "A diagnostics export may contain days of logs and can stream directly to the HTTP response.",
-      code: "def export_logs(entries):\n    lines = [format_entry(entry) for entry in entries]\n    return \"\n\".join(lines)",
+      code: "def export_logs(entries):\n    lines = [format_entry(entry) for entry in entries]\n    return \"\\n\".join(lines)",
       question: "What peak-memory problem should be reviewed?",
       hint: "Both the list of strings and the final joined string coexist near return.",
       answer: "The formatted-line list and joined result coexist at peak. Yield each encoded line directly to the response.",
@@ -1132,7 +1132,7 @@ export const QUESTION_ADDITIONS = {
       correctIndex: 0,
       explanation: "The list retains all line strings, then join allocates the final output while the component strings are still alive.",
       principle: "When the destination supports streaming, do not construct an unbounded complete response in memory. Track how many full and partial copies coexist at peak, not only the size of the final value.",
-      correctedCode: "def export_logs(entries):\n    for entry in entries:\n        yield (format_entry(entry) + \"\n\").encode()"
+      correctedCode: "def export_logs(entries):\n    for entry in entries:\n        yield (format_entry(entry) + \"\\n\").encode()"
     },
     {
       id: "space-full-decompression",
@@ -1211,11 +1211,11 @@ export const QUESTION_ADDITIONS = {
     {
       id: "concurrency-orphan-task",
       title: "A background failure has no owner",
-      context: "The audit event must be delivered or recorded as failed before the request lifecycle ends.",
+      context: "The account update and audit outbox use the same async database transaction; success requires the audit obligation to be durable before the request ends.",
       code: "async def update_account(account):\n    await repository.save(account)\n    asyncio.create_task(audit.publish(account.id))\n    return account",
       question: "Which lifecycle problem should block this change?",
       hint: "No code retains or awaits the created task.",
-      answer: "The task has no completion owner or durable retry. Await it or hand it to a supervised worker.",
+      answer: "create_task leaves publication with no completion owner or durable retry. Atomically save the account and an outbox record before returning success.",
       distractors: [
         wrong("Store the task in a module-level list so garbage collection cannot remove it before audit.publish finishes.", "Retaining references does not observe failures, provide retries, bound growth, or guarantee completion during process shutdown."),
         wrong("Add a done callback that logs exceptions so failed audit publications become visible without delaying the request.", "Logging improves visibility but does not meet the requirement that delivery succeeds or is durably recorded for retry."),
@@ -1224,12 +1224,12 @@ export const QUESTION_ADDITIONS = {
       correctIndex: 1,
       explanation: "The created task outlives the structured request flow, has no awaited result, and can be cancelled or fail without recovery.",
       principle: "Concurrent work needs an owner responsible for completion, failure, cancellation, and backpressure. Use structured concurrency for in-process work or a durable queue when the obligation must survive the request and process lifetime.",
-      correctedCode: "async def update_account(account):\n    await repository.save(account)\n    await audit_outbox.record(account.id)\n    return account"
+      correctedCode: "async def update_account(account):\n    async with repository.transaction():\n        await repository.save(account)\n        await audit_outbox.record(account.id)\n    return account"
     },
     {
       id: "concurrency-lock-order",
       title: "Two transfer paths acquire locks differently",
-      context: "Transfers can run concurrently in either direction between any two accounts.",
+      context: "Transfers can run concurrently in either direction between two distinct accounts.",
       code: "def transfer(source, target, amount):\n    with source.lock:\n        with target.lock:\n            source.debit(amount)\n            target.credit(amount)",
       question: "What deadlock scenario should the review identify?",
       hint: "Run A-to-B and B-to-A at the same time.",
@@ -1334,7 +1334,7 @@ export const QUESTION_ADDITIONS = {
       correctIndex: 0,
       explanation: "The database and broker commit separately. An atomic outbox closes the loss gap, while stable event identity makes retries safe to deduplicate.",
       principle: "Atomically store an outbox event with stable identity when work spans commit domains. Expect at-least-once delivery and make publication or consumption idempotent.",
-      correctedCode: "def confirm(order):\n    event = OrderConfirmed(\n        event_id=f\"order:{order.id}:confirmed\",\n        order_id=order.id,\n    )\n    with repository.transaction():\n        order.status = \"confirmed\"\n        repository.save(order)\n        outbox.add(event)"
+      correctedCode: "def confirm(order):\n    event = OrderConfirmed(\n        event_id=f\"order:{order.id}:confirmed\",\n        order_id=order.id,\n    )\n    with repository.transaction():\n        order.status = \"confirmed\"\n        repository.save(order)\n        outbox.add(event)\n\ndef fulfill(event):\n    fulfillment.apply_once(\n        operation_id=event.event_id, order_id=event.order_id\n    )"
     },
     {
       id: "reliability-timeout-budget",
@@ -1352,7 +1352,7 @@ export const QUESTION_ADDITIONS = {
       correctIndex: 2,
       explanation: "A dependency allowed to use the full external deadline guarantees that any slow success or timeout leaves the caller no completion margin.",
       principle: "Propagate deadlines as shrinking budgets and reserve time for every remaining stage, including fallbacks and response work. Child timeouts should be derived from remaining end-to-end time, not copied from the caller deadline.",
-      correctedCode: "async def recommendation(request):\n    remaining = request.deadline.remaining_seconds()\n    child_timeout = max(0, remaining - 0.1)\n    result = await recommender.fetch(request.user_id, timeout=child_timeout)\n    return build_response(result)"
+      correctedCode: "async def recommendation(request):\n    remaining = request.deadline.remaining_seconds()\n    response_reserve = 0.1\n    if remaining <= response_reserve:\n        return fallback_recommendation()\n    try:\n        result = await recommender.fetch(\n            request.user_id, timeout=remaining - response_reserve\n        )\n    except (TimeoutError, RecommenderUnavailable):\n        return fallback_recommendation()\n    return build_response(result)"
     },
     {
       id: "reliability-retry-storm",
@@ -1415,7 +1415,7 @@ export const QUESTION_ADDITIONS = {
       code: "class OrderEvent(BaseModel):\n    order_id: str\n    region: str  # newly required",
       question: "What compatibility issue should the review raise?",
       hint: "Some in-flight and newly produced events still use the previous schema.",
-      answer: "Making region required causes upgraded consumers to reject old events. Add it as optional or defaulted, migrate producers, verify coverage, then tighten the contract.",
+      answer: "Requiring region makes upgraded consumers reject old events. Add it as optional, migrate writers, measure old-shape traffic, then tighten the schema.",
       distractors: [
         wrong("Deploy every producer and consumer in one coordinated maintenance window so the required field becomes available everywhere at once.", "Independent systems, retries, and in-flight events make perfect simultaneity unrealistic, and coordination increases release risk."),
         wrong("Catch validation errors and discard events without region because old events cannot be routed correctly under the new model.", "Silent discard loses valid orders and converts a compatibility rollout into data loss without a migration or dead-letter policy."),
@@ -1460,7 +1460,7 @@ export const QUESTION_ADDITIONS = {
       correctIndex: 1,
       explanation: "The only position is implicit in a live full-table iterator. Process termination loses that position and restarts all work.",
       principle: "Long-running migrations should be idempotent, bounded, observable, and resumable from durable checkpoints. Design pause, retry, partial failure, and rollback behavior before running against production-scale data.",
-      correctedCode: "def backfill(checkpoint):\n    while batch := repository.users_after(checkpoint, limit=1_000):\n        for user in batch:\n            user.normalized_email = normalize(user.email)\n        repository.save_batch(batch)\n        checkpoint.store(batch[-1].id)"
+      correctedCode: "def backfill(checkpoint_store):\n    cursor = checkpoint_store.load()\n    while batch := repository.users_after(cursor, limit=1_000):\n        for user in batch:\n            user.normalized_email = normalize(user.email)\n        repository.save_batch(batch)  # idempotent if this batch is replayed\n        cursor = batch[-1].id\n        checkpoint_store.save(cursor)"
     }
   ]
 };

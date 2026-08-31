@@ -74,7 +74,7 @@ export const REVIEW_LEVELS = [
         "Assume assignment shares a mutable object until you can point to the copy."
       ],
       identify: "Trace the code with equal-but-distinct values, zero, None, and two sequential calls. Ask what object is shared and when each expression executes.",
-      fix: "Prefer explicit comparisons, explicit sentinels, and clear copy boundaries. Add the smallest counterexample as a regression test."
+      fix: "Lead with the smallest concrete counterexample and the user-visible failure it causes. Request the narrow correctness fix, then separate optional refactoring from the blocking review."
     },
     questions: [
       {
@@ -181,25 +181,25 @@ export const REVIEW_LEVELS = [
         "Name intermediate values for domain state, never merely for sequence position."
       ],
       identify: "Read the signature and variable names before reading the implementation. Look for inverted booleans, built-in shadowing, unitless numbers, and generic numbered data.",
-      fix: "Choose positive boolean phrasing, add unit suffixes at boundaries, and use names that describe what a value has become."
+      fix: "Block names that reverse a contract or conceal a dangerous unit boundary. Recommend positive booleans and domain-specific names, while keeping cosmetic vocabulary preferences non-blocking."
     },
     questions: [
       {
         id: "naming-builtins",
         title: "The hidden built-in",
-        context: "The module later calls Python's list constructor.",
-        code: "def active_names(users):\n    list = [user.name for user in users if user.active]\n    return list",
-        question: "Which naming issue matters?",
+        context: "The helper also converts generated aliases with Python's list constructor.",
+        code: "def display_names(users):\n    list = [user.name for user in users if user.active]\n    aliases = list(generate_aliases(users))\n    return list + aliases",
+        question: "Which naming issue blocks this helper?",
         hint: "Look for a name Python already provides.",
-        answer: "list shadows the constructor and hides the collection's contents; rename it active_names.",
+        answer: "The local list shadows Python's constructor and then gets called as a function. Rename it active_names.",
         distractors: [
           near("Major: import builtins and call builtins.list later so this local name cannot break constructor access.", "Qualification avoids one failure but leaves a vague, misleading local name and makes every later call compensate for it."),
           near("Suggestion: rename users to active_users because the comprehension filters out inactive accounts.", "The input still contains all users; this name would misdescribe it and leave list shadowing untouched."),
           near("Major: move the comprehension into a module constant so list no longer shadows the built-in inside this function.", "Moving request-derived work to module scope is incorrect and merely relocates the shadowing problem.")
         ],
-        explanation: "The local list name shadows Python's constructor. A domain name also communicates the collection's contents.",
+        explanation: "The local list replaces access to Python's constructor in this scope, so the alias conversion raises TypeError. A domain name also communicates what the collection contains.",
         principle: "Do not reuse names such as list, dict, or id for ordinary variables because later code may need those built-ins. Name a collection after its contents, such as active_names, rather than only its container type.",
-        correctedCode: "def active_names(users):\n    names = [user.name for user in users if user.active]\n    return names"
+        correctedCode: "def display_names(users):\n    active_names = [user.name for user in users if user.active]\n    aliases = list(generate_aliases(users))\n    return active_names + aliases"
       },
       {
         id: "naming-boolean",
@@ -289,7 +289,7 @@ export const REVIEW_LEVELS = [
         "Do not structurally mutate the collection currently being traversed."
       ],
       identify: "Write down the first visited value, final visited value, and state change per iteration. Then test adjacent matches and repeated pages.",
-      fix: "Prefer direct iteration, filtering into a replacement, and cursor updates that make termination mechanically obvious."
+      fix: "Show the failing zero-, one-, or adjacent-item trace in the review. Ask for direct iteration, stable traversal, or explicit progress, and call out duplicate or missing side effects first."
     },
     questions: [
       {
@@ -334,7 +334,7 @@ export const REVIEW_LEVELS = [
         code: "cursor = None\nwhile True:\n    page = api.list_orders(cursor=cursor)\n    save(page.orders)\n    if not page.has_more:\n        break",
         question: "What blocks release?",
         hint: "Find every assignment to cursor.",
-        answer: "cursor never changes, so page one repeats forever. Set it to page.next_cursor after every fetch.",
+        answer: "cursor never changes, so page one repeats forever. Before another iteration, set it to page.next_cursor.",
         distractors: [
           near("Major: cap the loop at 1,000 pages and alert when the cap is reached so the worker eventually terminates.", "A safety cap limits runtime but still repeats page one, duplicates writes, and never retrieves the missing pages."),
           near("Major: make save idempotent by order ID so repeated first-page writes cannot create duplicate records.", "Idempotent writes reduce one symptom, but the worker still loops forever and never processes later pages."),
@@ -354,7 +354,7 @@ export const REVIEW_LEVELS = [
         hint: "Earlier pairs are already complete.",
         answer: "Both loops start at zero, producing self-pairs and A-B plus B-A. Start the inner loop at i + 1.",
         distractors: [
-          near("Major: retain both full loops but skip when services[i].id >= services[j].id to remove self and reverse pairs.", "A total unique ID order can produce correct pairs, but it still scans n squared combinations instead of encoding the boundary directly."),
+          near("Major: retain both full loops but skip when services[i].id >= services[j].id to remove self and reverse pairs.", "Colliding IDs skip distinct input positions, and even globally unique IDs would retain an unnecessary n-squared scan."),
           near("Major: add each result to a set keyed by the two sorted service IDs so duplicate comparisons are discarded.", "This deduplicates output only after performing both expensive comparisons and still executes self-comparisons."),
           near("Suggestion: skip i == j and let compare cache the reverse result when it sees the same pair again.", "This avoids self-work but relies on hidden caching and still schedules every distinct pair twice.")
         ],
@@ -371,16 +371,16 @@ export const REVIEW_LEVELS = [
       code: "offset = 0\nwhile offset < total:\n    batch = load(offset, size=100)\n    process(batch)\n    offset += 1",
       question: "Why is progress wrong?",
       hint: "Compare the increment with consumed items.",
-      answer: "Each batch is consumed, but offset moves by one. Advance it by len(batch), and stop on an empty batch.",
+      answer: "Each batch is consumed, but offset moves by one. Advance by len(batch), and fail if a batch is unexpectedly empty before total.",
       distractors: [
         near("Major: keep offset += 1 but reduce the requested batch size to one so offset and consumption use the same unit.", "That becomes correct but turns efficient batching into one API call per item, creating avoidable latency and load."),
         near("Major: advance by the configured size of 100 after every call, regardless of the number of records returned.", "Fixed increments can skip records when the final or throttled page contains fewer items than requested."),
         near("Suggestion: derive total from len(batch) inside the loop so the termination bound always reflects the current page.", "That replaces the dataset total with page size and can terminate early without processing the remaining records.")
       ],
       correctIndex: 2,
-      explanation: "The loop consumes up to one hundred items but advances one, heavily overlapping batches.",
-      principle: "Update loop progress in the same unit as the work just consumed. If one iteration processes a batch of records, advance by that batch's actual length rather than by one iteration.",
-      correctedCode: "offset = 0\nwhile offset < total:\n    batch = load(offset, size=100)\n    if not batch:\n        raise EmptyBatchError(offset)\n    process(batch)\n    offset += len(batch)"
+      explanation: "The loop consumes up to one hundred items but advances one, heavily overlapping batches. An empty response before the declared total is an invariant failure, not successful completion.",
+      principle: "Update loop progress in the same unit as the work just consumed. For offset pagination, advance by the actual batch length and fail visibly if the source stops making progress before its declared total.",
+      correctedCode: "offset = 0\nwhile offset < total:\n    batch = load(offset, size=100)\n    if not batch:\n        raise EmptyBatchError(offset, expected_total=total)\n    process(batch)\n    offset += len(batch)"
     }
   }),
   level({
@@ -397,7 +397,7 @@ export const REVIEW_LEVELS = [
         "Cache identity must contain every input dimension that changes the result."
       ],
       identify: "Trace two calls, two tenants, and one caller that reuses its input. Mark globals, defaults, in-place methods, and cache keys.",
-      fix: "Create mutable defaults inside, copy at ownership boundaries, keep request state local, and build complete cache keys."
+      fix: "Prioritize cross-request leakage, tenant isolation, and caller-data corruption over style concerns. Make ownership explicit with fresh defaults, narrow copies, local state, and complete cache keys."
     },
     questions: [
       {
@@ -469,7 +469,7 @@ export const REVIEW_LEVELS = [
         correctIndex: 3,
         explanation: "Later events reuse the timestamp created when Python defined the function.",
         principle: "Default argument expressions are evaluated once at function definition time. Values that must be fresh for every call, such as timestamps or generated identifiers, belong inside the function body.",
-        correctedCode: "def audit_event(message, created_at=None):\n    created_at = created_at or datetime.now()\n    return {\"message\": message, \"created_at\": created_at}"
+        correctedCode: "def audit_event(message, created_at=None):\n    if created_at is None:\n        created_at = datetime.now()\n    return {\"message\": message, \"created_at\": created_at}"
       }
     ],
     bonus: {
@@ -506,7 +506,7 @@ export const REVIEW_LEVELS = [
         "Add domain context while preserving the original cause."
       ],
       identify: "Inspect broad except clauses, returns in finally, unbounded retry categories, and replacement exceptions that omit identifiers.",
-      fix: "Catch narrowly, fail fast at required boundaries, chain domain errors, and reserve finally for cleanup that cannot erase the primary failure."
+      fix: "Start with the operational consequence: false success, retry amplification, or lost diagnosis. Catch narrowly, preserve causes, define terminal behavior, and make cleanup unable to erase the primary failure."
     },
     questions: [
       {
@@ -560,7 +560,7 @@ export const REVIEW_LEVELS = [
         correctIndex: 1,
         explanation: "The return suppresses any execute exception, so the queue marks a failed job successful.",
         principle: "A finally block runs whether the protected code succeeds or fails, which makes it suitable for cleanup. Do not return or raise a new unrelated error there if doing so would replace the original result or failure.",
-        correctedCode: "def process(job):\n    try:\n        execute(job)\n        return \"finished\"\n    finally:\n        release_resources(job)"
+        correctedCode: "def process(job):\n    execute(job)\n    return \"finished\""
       },
       {
         id: "errors-context",
@@ -588,15 +588,15 @@ export const REVIEW_LEVELS = [
       code: "try:\n    upload(file)\nfinally:\n    connection.close()  # can raise",
       question: "Which failure can be masked?",
       hint: "What if upload and close both raise?",
-      answer: "If upload and close both fail, close can hide the original upload error. Use cleanup that preserves both failures clearly.",
+      answer: "If upload and close both fail, close can replace the upload error. Preserve upload as primary and report the cleanup failure separately.",
       distractors: [
-        near("Major: catch and log exceptions from close, then always suppress them so the upload error is guaranteed to remain primary.", "Preserving the upload error is useful, but silently suppressing a cleanup failure can hide a leaked or corrupted connection."),
+        near("Major: catch and log every close exception, then always report the upload operation's result unchanged.", "If upload succeeds but close fails, this policy reports false success and hides a resource failure that has no primary upload exception."),
         near("Major: move close into an else block so it runs only after successful uploads and can never replace an upload exception.", "Failed uploads would then skip cleanup entirely, leaking the connection on the path that most needs reliable release."),
         near("Suggestion: retry close in the finally block until it succeeds before allowing any upload exception to propagate.", "Unbounded cleanup retries can hang the worker and still obscure both failures; the resource abstraction needs bounded, explicit semantics.")
       ],
-      explanation: "An exception during cleanup can replace the original upload exception.",
-      principle: "Cleanup is necessary on both success and failure, but its own error must not silently replace the failure that triggered cleanup. Use resource abstractions that preserve the primary exception and report cleanup problems separately.",
-      correctedCode: "with managed_connection() as connection:\n    upload(file, connection)"
+      explanation: "An exception raised by close during finally replaces the active upload exception unless the cleanup path preserves it deliberately.",
+      principle: "Cleanup is necessary on both success and failure, but its own error must not silently replace the failure that triggered cleanup. Preserve the primary exception and attach or log cleanup evidence; if cleanup alone fails, propagate it.",
+      correctedCode: "try:\n    upload(file)\nexcept BaseException:\n    try:\n        connection.close()\n    except BaseException:\n        logger.exception(\n            \"connection.close failed after upload failure\"\n        )\n    raise\nelse:\n    connection.close()"
     }
   }),
   level({
@@ -613,7 +613,7 @@ export const REVIEW_LEVELS = [
         "Control clocks, sleepers, randomness, and networks at explicit boundaries."
       ],
       identify: "List wrong implementations that could still pass. Flag private-method assertions, happy-path-only security tests, and real waiting.",
-      fix: "Assert observable outcomes at real boundaries, add high-risk negative cases, and inject nondeterministic dependencies."
+      fix: "Prioritize money, authorization, durability, and duplicate-side-effect contracts. Demonstrate the wrong implementation that still passes, then request exact outcomes and controlled external boundaries."
     },
     questions: [
       {
@@ -632,7 +632,7 @@ export const REVIEW_LEVELS = [
         correctIndex: 3,
         explanation: "The assertion accepts 1, -1, or 100. Exact positive and negative cases prove the business contract.",
         principle: "A useful assertion should reject every result that violates the behavior being tested, not merely confirm that some value exists. Prefer exact outputs or explicit properties that define the contract.",
-        correctedCode: "def test_paid_user_gets_discount():\n    user = User(active=True, plan=\"paid\")\n    assert calculate_discount(user) == 0.20"
+        correctedCode: "def test_discount_contract():\n    paid = User(active=True, plan=\"paid\")\n    free = User(active=True, plan=\"free\")\n    inactive = User(active=False, plan=\"paid\")\n    assert calculate_discount(paid) == 0.20\n    assert calculate_discount(free) == 0\n    assert calculate_discount(inactive) == 0"
       },
       {
         id: "tests-authorization",
@@ -720,7 +720,7 @@ export const REVIEW_LEVELS = [
         "Do not sort, shift, or compare more data than the output requires."
       ],
       identify: "Annotate each loop with n, each nested lookup with its cost, and each database call with expected cardinality and latency.",
-      fix: "Batch remote work, use sets for membership, use max for one winner, and choose deque for queue semantics."
+      fix: "Quantify the call count, latency, or growth at production cardinality before proposing a change. Prefer the smallest algorithm or data-structure change that removes the dominant cost."
     },
     questions: [
       {
@@ -761,7 +761,7 @@ export const REVIEW_LEVELS = [
       {
         id: "time-top-one",
         title: "Sorting to find one maximum",
-        context: "Only the highest score is needed from millions of candidates.",
+        context: "Only the highest score is needed from a non-empty set of millions of candidates.",
         code: "def winner(candidates):\n    ranked = sorted(candidates, key=lambda c: c.score, reverse=True)\n    return ranked[0]",
         question: "What is the proportional alternative?",
         hint: "Does one maximum require total ordering?",
@@ -802,14 +802,14 @@ export const REVIEW_LEVELS = [
       code: "report = \"\"\nfor fragment in fragments:\n    report += fragment",
       question: "Which construction avoids repeated copying?",
       hint: "Strings are immutable.",
-      answer: "Each += copies the growing string again. Gather fragments and combine them once with ''.join.",
+      answer: "Repeated += can keep rebuilding the growing string. Combine all fragments once with ''.join.",
       distractors: [
           near("Major: use functools.reduce(operator.add, fragments, '') so concatenation happens in optimized library code rather than Python syntax.", "Reduce still performs repeated immutable concatenation and can rebuild the growing prefix on every step."),
         near("Major: concatenate batches of one thousand fragments and then concatenate those batch strings into the report.", "Batching reduces some copies but still repeatedly rebuilds the growing final string and adds unnecessary tuning."),
         near("Suggestion: convert fragments to a tuple before the loop so immutable input lets += reuse the existing report buffer.", "Tuple input does not change string immutability; report is still rebuilt as it grows.")
       ],
       correctIndex: 2,
-      explanation: "Concatenation can copy the growing prefix each time. Joining once is linear in output size.",
+      explanation: "Repeated immutable concatenation can copy the growing prefix many times. Joining once has work proportional to the final output size.",
       principle: "Repeatedly extending an immutable value can copy the accumulated content on every step. Gather the pieces in a mutable collection and combine them once when the final value is needed.",
       correctedCode: "report = \"\".join(fragments)"
     }
@@ -828,7 +828,7 @@ export const REVIEW_LEVELS = [
         "Every cache needs a capacity and freshness policy."
       ],
       identify: "Circle read, list, split, deepcopy, cache, and collection conversions. Estimate how many full-size representations coexist.",
-      fix: "Keep iterables lazy, aggregate incrementally, share immutable values, and use measured eviction with expiry."
+      fix: "Estimate peak live bytes and whether traffic can drive them without a bound. Stream or aggregate first; for retained state, require a capacity, freshness policy, and observable eviction behavior."
     },
     questions: [
       {
@@ -868,30 +868,30 @@ export const REVIEW_LEVELS = [
       },
       {
         id: "space-deepcopy",
-        title: "Copying an immutable payload",
-        context: "A 200 MB payload is immutable; only metadata changes.",
+        title: "Copying a read-only payload",
+        context: "A 200 MB payload type exposes only a read-only API, profiling shows deepcopy duplicates its nested data, and only metadata changes.",
         code: "def attach_trace(payload, metadata):\n    copied = copy.deepcopy(payload)\n    return Envelope(payload=copied, metadata={**metadata, \"traced\": True})",
         question: "Which allocation needs justification?",
         hint: "Which object actually changes?",
-        answer: "Nothing mutates the 200 MB payload, so deepcopy wastes memory. Pass the original object.",
+        answer: "Nothing mutates the 200 MB payload, so the measured full deepcopy wastes memory. Share the original object.",
         distractors: [
-          near("Major: replace deepcopy with copy.copy so only the 200 MB payload's outer container is duplicated.", "A shallow copy reduces recursive work but still allocates an unnecessary container when the payload is immutable and unchanged."),
-          near("Major: serialize and deserialize the payload to guarantee no nested references are shared with the caller.", "This is another expensive deep copy with additional CPU and temporary memory, despite the explicit immutability contract."),
+          near("Major: replace deepcopy with copy.copy so only the 200 MB payload's outer container is duplicated.", "A shallow copy reduces recursive work but still allocates an unnecessary container when the payload is read-only and unchanged."),
+          near("Major: serialize and deserialize the payload to guarantee no nested references are shared with the caller.", "This is another expensive deep copy with additional CPU and temporary memory, despite the explicit read-only ownership contract."),
           near("Suggestion: cache the copied payload by object ID so later trace attachments can reuse the same defensive copy.", "The cache retains huge values, depends on fragile identity lifetime, and still performs an unnecessary first copy.")
         ],
         correctIndex: 2,
-        explanation: "Deep-copying the unchanged tree doubles memory and CPU without adding isolation.",
-        principle: "Copying is useful when code must modify data without affecting its owner, but defensive copies have real time and memory costs. Copy only the portion that will be mutated, at the boundary where ownership changes.",
+        explanation: "The measured deep copy duplicates a large object graph even though neither the envelope nor its consumers mutate that payload.",
+        principle: "Copying is useful when code must modify data without affecting its owner, but defensive copies have real time and memory costs. Establish a read-only ownership contract, then copy only the portion that will actually be mutated.",
         correctedCode: "def attach_trace(payload, metadata):\n    return Envelope(payload=payload, metadata={**metadata, \"traced\": True})"
       },
       {
         id: "space-cache",
         title: "The cache with no ceiling",
-        context: "A long-running process sees millions of unique queries.",
+        context: "Results are small, but a long-running process sees millions of unique queries and search data changes over time.",
         code: "cache = {}\n\ndef search(query):\n    if query not in cache:\n        cache[query] = run_search(query)\n    return cache[query]",
         question: "What blocks approval?",
-        hint: "What ever removes a key?",
-        answer: "The cache retains every unique query forever, so memory grows with traffic. Use a measured size limit and eviction policy.",
+        hint: "What, if anything, removes a key?",
+        answer: "The cache retains every query forever. Add a measured capacity, eviction, and freshness policy with cache metrics.",
         distractors: [
           near("Major: add a ten-minute TTL to every entry while allowing any number of new queries during that interval.", "Expiry limits retention duration but a traffic spike can still create millions of entries before any expire."),
           near("Major: clear the entire dictionary whenever it reaches ten thousand entries so memory has a hard ceiling.", "A hard clear bounds size but creates cache stampedes and discards hot entries; a measured eviction policy is safer."),
@@ -899,8 +899,8 @@ export const REVIEW_LEVELS = [
         ],
         correctIndex: 3,
         explanation: "Every unique query and result remains for process lifetime, so memory grows with traffic.",
-        principle: "A production cache needs a retention bound based on entry count or weight. Without eviction, high-cardinality keys turn useful memoization into a process-lifetime memory leak.",
-        correctedCode: "@lru_cache(maxsize=2_000)\ndef search(query):\n    return run_search(query)"
+        principle: "A production cache needs a retention bound based on entry count or weight, plus a freshness rule for changing data. Monitor hit rate and eviction behavior so the chosen bound is evidence-based rather than arbitrary.",
+        correctedCode: "from cachetools import TTLCache\n\nsearch_cache = TTLCache(maxsize=2_000, ttl=300)\n\ndef search(query):\n    if query not in search_cache:\n        search_cache[query] = run_search(query)\n    return search_cache[query]"
       }
     ],
     bonus: {
@@ -936,7 +936,7 @@ export const REVIEW_LEVELS = [
         "Concurrency must have an explicit in-flight budget."
       ],
       identify: "Mark every await and shared variable, then interleave two requests line by line. Count tasks created before the first completion.",
-      fix: "Use non-blocking clients, request-local state, atomic updates, minimal lock scopes, and semaphores or bounded workers."
+      fix: "Describe one concrete failing interleaving and its blast radius. Then request the narrow invariant: non-blocking I/O, local context, atomic storage, minimal lock scope, or bounded work."
     },
     questions: [
       {
@@ -981,7 +981,7 @@ export const REVIEW_LEVELS = [
         code: "current_user = None\n\nasync def handle(request):\n    global current_user\n    current_user = await authenticate(request)\n    await audit_request(request)\n    return await render_dashboard(current_user)",
         question: "What cross-request failure is possible?",
         hint: "Pause A, then let B assign the global.",
-        answer: "Another request can overwrite current_user. Keep it in request-local state.",
+        answer: "Another request can overwrite current_user. Keep it local and pass the authenticated user explicitly.",
         distractors: [
           near("Major: lock only the assignment to current_user so concurrent requests cannot write the global at the exact same moment.", "The lock is released before audit_request awaits, allowing another request to overwrite the value before it is read."),
           near("Major: store users in a global dictionary keyed by id(request) and remove each entry after rendering.", "This can isolate values only if every downstream access carries the key, and exception paths can leak entries; a local value already provides safe scope."),
@@ -990,12 +990,12 @@ export const REVIEW_LEVELS = [
         correctIndex: 2,
         explanation: "Another request can overwrite current_user while the first awaits, mixing identities.",
         principle: "Request-specific identity, authorization, and trace data must not live in mutable process globals. Store them in the request context or pass them explicitly so concurrent requests cannot overwrite one another.",
-        correctedCode: "async def handle(request):\n    current_user = await authenticate(request)\n    return await render_dashboard(current_user)"
+        correctedCode: "async def handle(request):\n    current_user = await authenticate(request)\n    await audit_request(request, current_user)\n    return await render_dashboard(current_user)"
       },
       {
         id: "concurrency-fanout",
         title: "Unbounded fan-out",
-        context: "There are 100,000 URLs; the dependency allows 100 requests.",
+        context: "urls is a list of 100,000 items; the dependency permits at most 100 concurrent requests.",
         code: "async def fetch_all(urls):\n    tasks = [asyncio.create_task(fetch(url)) for url in urls]\n    return await asyncio.gather(*tasks)",
         question: "Which operational risk matters?",
         hint: "Count tasks before the first result.",
@@ -1044,7 +1044,7 @@ export const REVIEW_LEVELS = [
         "High-blast-radius changes need staged exposure, guardrails, and tested rollback."
       ],
       identify: "Draw the rollout timeline with old and new versions together. Mark irreversible effects, ambiguous timeouts, protected data paths, and the first reliable alarm.",
-      fix: "Use expand-and-contract, durable operation identity, canaries, named owners, measurable stop conditions, and fast rollback controls."
+      fix: "State the customer failure and blast radius before the mechanism. Require expand-and-contract, durable operation identity, staged exposure, measurable stop conditions, clear operational ownership, and tested rollback."
     },
     questions: [
       {
@@ -1085,20 +1085,20 @@ export const REVIEW_LEVELS = [
       {
         id: "reliability-payment",
         title: "The ambiguous payment timeout",
-        context: "The provider may accept a charge before timeout.",
+        context: "The queue is at-least-once, and the provider may accept a charge before the client observes a timeout.",
         code: "def handle_payment(event):\n    try:\n        charge = payments.charge(event[\"card\"], event[\"amount\"])\n        mark_paid(event[\"order_id\"], charge.id)\n    except TimeoutError:\n        queue.retry(event)",
-        question: "Which review shows senior judgment?",
+        question: "What must be resolved before rollout?",
         hint: "Timeout describes observation, not effect.",
-        answer: "A timed-out charge may have succeeded. Use an idempotency key before retrying.",
+        answer: "Treat timeout as an unknown outcome. Reuse one durable idempotency key and reconcile provider state before retrying.",
         distractors: [
           near("Major: acquire a distributed lock by order ID before charging so two workers cannot call the provider concurrently.", "A lock prevents simultaneous calls but not a later retry after the first ambiguous timeout has released the lock."),
           near("Major: include the queue event ID in application logs and reuse it on retries so duplicate charges can be traced afterward.", "Traceability helps response, but an identifier in local logs does not make the provider operation idempotent."),
           near("Suggestion: mark every timed-out payment for manual review and never retry it automatically.", "This avoids automatic duplicates but leaves recoverable payments unresolved and still needs provider reconciliation to learn the actual outcome.")
         ],
         correctIndex: 1,
-        explanation: "The provider may complete the charge before the response is lost. Blind retry can double-charge.",
+        explanation: "The provider may complete the charge before its response is lost. At-least-once delivery plus a fresh charge request can double-charge the customer.",
         principle: "A retry is safe only when repeating the operation cannot create a second effect. Give each logical operation a stable identity, persist its state, and reconcile timeouts where the remote outcome is unknown.",
-        correctedCode: "def handle_payment(event):\n    key = f\"order:{event['order_id']}\"\n    charge = payments.charge(\n        event[\"card\"], event[\"amount\"], idempotency_key=key\n    )\n    mark_paid(event[\"order_id\"], charge.id)"
+        correctedCode: "def handle_payment(event):\n    key = f\"charge:order:{event['order_id']}\"\n    try:\n        charge = payments.charge(\n            event[\"card\"], event[\"amount\"], idempotency_key=key\n        )\n    except TimeoutError:\n        queue.reconcile_payment(event[\"order_id\"], key)\n        return\n    mark_paid(event[\"order_id\"], charge.id)"
       },
       {
         id: "reliability-rollout",

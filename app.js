@@ -4,12 +4,9 @@ import { conceptArticleFor } from "./concept-articles.js";
 import {
   NOTIFICATION_STORAGE_KEY,
   freshNotificationState,
-  markNotificationSent,
-  missingTopics,
+  localDateKey,
   normalizeNotificationState,
-  notificationSlotsDue,
   pruneNotificationState,
-  reminderCopy,
   resetNotificationBadge
 } from "./notifications.js";
 import {
@@ -61,7 +58,11 @@ let resetNotice = null;
 let progress = loadProgress();
 let notificationState = loadNotificationState();
 let notificationNotice = null;
-let notificationTimerId = null;
+let notificationServerState = "checking";
+let progressSyncTimerId = null;
+const DEVICE_STORAGE_KEY = "review-path-device-v1";
+const REMINDER_TIME_ZONE = "Asia/Kolkata";
+const deviceId = loadDeviceId();
 const TOTAL_CORE_QUESTIONS = REVIEW_LEVELS.reduce(
   (total, level) => total + level.questions.length,
   0
@@ -113,14 +114,18 @@ if (progress.activeTest) {
 notificationState = resetNotificationBadge(pruneNotificationState(notificationState));
 saveNotificationState();
 render();
-registerServiceWorker();
-scheduleNotificationCheck();
-notificationTimerId = window.setInterval(scheduleNotificationCheck, 30_000);
+void initializeNotifications();
+queueProgressSync(0);
+window.addEventListener("online", () => {
+  void initializeNotifications();
+  queueProgressSync(0);
+});
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) return;
   notificationState = resetNotificationBadge(notificationState);
   saveNotificationState();
-  scheduleNotificationCheck();
+  void clearNotificationBadge();
+  queueProgressSync(0);
   render();
 });
 document.addEventListener("keydown", (event) => {
@@ -149,8 +154,19 @@ function loadProgress() {
   }
 }
 
+function loadDeviceId() {
+  const saved = localStorage.getItem(DEVICE_STORAGE_KEY);
+  if (/^[A-Za-z0-9_-]{20,96}$/.test(saved ?? "")) return saved;
+  const bytes = new Uint8Array(24);
+  crypto.getRandomValues(bytes);
+  const generated = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  localStorage.setItem(DEVICE_STORAGE_KEY, generated);
+  return generated;
+}
+
 function saveProgress() {
   localStorage.setItem(STORAGE_KEY, JSON.stringify(progress));
+  queueProgressSync();
 }
 
 function loadNotificationState() {
@@ -169,79 +185,200 @@ function notificationPermission() {
   return typeof Notification === "undefined" ? "unsupported" : Notification.permission;
 }
 
-function scheduleNotificationCheck() {
-  const topics = missingTopics(progress, REVIEW_LEVELS);
-  if (!topics.length) return;
-  const now = new Date();
-  let changed = false;
-  for (const slot of notificationSlotsDue(notificationState, now)) {
-    const copy = reminderCopy(topics);
-    notificationState = markNotificationSent(notificationState, slot.id, now);
-    changed = true;
-    if (notificationPermission() === "granted") {
-      try {
-        new Notification(copy.title, { body: copy.body, tag: `review-path-${slot.id}` });
-      } catch {
-        // Notification construction can fail in an installed browser context;
-        // the in-app badge remains the reliable fallback.
-      }
+function isIosDevice() {
+  return /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+}
+
+function isStandaloneInstall() {
+  return window.matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+}
+
+async function registerServiceWorker() {
+  if (!("serviceWorker" in navigator)) throw new Error("Service workers are not supported");
+  return await navigator.serviceWorker.register("/sw.js", { scope: "/" });
+}
+
+async function clearNotificationBadge() {
+  if (typeof navigator.clearAppBadge === "function") {
+    try {
+      await navigator.clearAppBadge();
+    } catch {
+      // The service worker cache still clears the badge on the next message.
     }
   }
-  if (changed) {
-    notificationState = pruneNotificationState(notificationState, now);
-    saveNotificationState();
-    if (view === "home") render();
+  const registration = await navigator.serviceWorker?.getRegistration?.();
+  registration?.active?.postMessage({ type: "CLEAR_BADGE" });
+}
+
+function reminderProgressSummary() {
+  const today = localDateKey();
+  const practicedTopics = REVIEW_LEVELS
+    .filter((level) => progress.topicActivity?.[level.topic] === today)
+    .map((level) => level.topic);
+  const next = nextCurriculumStep();
+  const currentStep = next.type === "level"
+    ? next.level.topic
+    : next.type === "test"
+      ? next.assessment.title
+      : "L6 reliability review";
+  const stats = progressStats(progress, REVIEW_LEVELS);
+  return {
+    deviceId,
+    practicedToday: practicedTopics.length > 0,
+    practicedTopics,
+    currentLevel: next.type === "level" ? next.level.id : Math.min(progress.currentLevel, 10),
+    currentStep,
+    averageScore: stats.averageScore,
+    timeZone: REMINDER_TIME_ZONE
+  };
+}
+
+function queueProgressSync(delay = 600) {
+  window.clearTimeout(progressSyncTimerId);
+  progressSyncTimerId = window.setTimeout(() => void syncProgressToServer(), delay);
+}
+
+async function syncProgressToServer() {
+  if (!navigator.onLine) return;
+  try {
+    const response = await fetch("/api/activity", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(reminderProgressSummary()),
+      keepalive: true
+    });
+    if (response.status === 503 && notificationServerState === "checking") {
+      notificationServerState = "unconfigured";
+      if (view === "home") render();
+    }
+  } catch {
+    // Offline progress remains local and is retried when the app becomes visible or online.
   }
+}
+
+async function registerSubscriptionWithServer(subscription) {
+  const response = await fetch("/api/push/subscribe", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      ...reminderProgressSummary(),
+      subscription: subscription.toJSON()
+    })
+  });
+  if (!response.ok) throw new Error("Server subscription failed");
+}
+
+async function initializeNotifications() {
+  if (!("serviceWorker" in navigator) || !("PushManager" in window) || typeof Notification === "undefined") {
+    notificationServerState = "unsupported";
+    if (view === "home") render();
+    return;
+  }
+  try {
+    const registration = await registerServiceWorker();
+    await clearNotificationBadge();
+    if (Notification.permission === "denied") {
+      notificationServerState = "blocked";
+    } else if (isIosDevice() && !isStandaloneInstall()) {
+      notificationServerState = "needs-install";
+    } else if (Notification.permission !== "granted") {
+      notificationServerState = "off";
+    } else {
+      const subscription = await registration.pushManager.getSubscription();
+      if (subscription) {
+        await registerSubscriptionWithServer(subscription);
+        notificationServerState = "ready";
+      } else {
+        notificationServerState = "off";
+      }
+    }
+  } catch {
+    notificationServerState = "unconfigured";
+  }
+  if (view === "home") render();
 }
 
 async function enableNotifications() {
-  const permission = await requestNotificationPermission();
-  notificationNotice = notificationPermissionNotice(permission);
-  if (permission === "granted") scheduleNotificationCheck();
-  render();
-}
-
-async function requestNotificationPermission() {
-  const current = notificationPermission();
-  if (current === "unsupported" || current === "denied" || current === "granted") return current;
-  try {
-    return await Notification.requestPermission();
-  } catch {
-    return "error";
+  if (isIosDevice() && !isStandaloneInstall()) {
+    notificationServerState = "needs-install";
+    notificationNotice = "On iPhone, add Review Path to your Home Screen first. Open that installed app, then tap Enable again.";
+    render();
+    return;
   }
-}
-
-function notificationPermissionNotice(permission) {
-  if (permission === "unsupported") {
-    return "This browser does not support local notifications. The in-app reminder card will still show your daily status.";
-  }
-  if (permission === "denied") {
-    return "Notifications are blocked. Open Safari settings for Review Path and allow notifications, then return here.";
-  }
-  if (permission === "error") {
-    return "This device did not allow a notification prompt. You can keep using the in-app reminder card.";
-  }
-  if (permission !== "granted") return "Notifications stay off until you allow them from this device.";
-  return "Daily coach reminders are on for this device.";
-}
-
-async function sendTestNotification() {
-  const permission = await requestNotificationPermission();
-  if (permission !== "granted") {
-    notificationNotice = notificationPermissionNotice(permission);
+  if (notificationPermission() === "unsupported") {
+    notificationServerState = "unsupported";
+    notificationNotice = notificationPermissionNotice("unsupported");
     render();
     return;
   }
   try {
-    new Notification("Review Path test reminder", {
-      body: "This is a test notification. Scheduled coach reminders remain at 9am, 4pm, and 10pm.",
-      tag: "review-path-test"
+    const permission = Notification.permission === "granted"
+      ? "granted"
+      : await Notification.requestPermission();
+    if (permission !== "granted") {
+      notificationServerState = permission === "denied" ? "blocked" : "off";
+      notificationNotice = notificationPermissionNotice(permission);
+      render();
+      return;
+    }
+    const registration = await registerServiceWorker();
+    const keyResponse = await fetch("/api/push/key");
+    if (!keyResponse.ok) throw new Error("Push server is not configured");
+    const { publicKey } = await keyResponse.json();
+    let subscription = await registration.pushManager.getSubscription();
+    subscription ??= await registration.pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey: urlBase64ToUint8Array(publicKey)
     });
-    notificationNotice = "Test notification sent. Scheduled reminder slots were not changed.";
+    await registerSubscriptionWithServer(subscription);
+    await syncProgressToServer();
+    notificationServerState = "ready";
+    notificationNotice = "Server reminders are on. They can arrive while Review Path is in the background or closed, and stop after you practise that day.";
   } catch {
-    notificationNotice = "The test notification could not be shown on this device. The in-app reminder card is still available.";
+    notificationServerState = "unconfigured";
+    notificationNotice = "Server reminders could not be enabled yet. The learning app still works normally.";
   }
   render();
+}
+
+function notificationPermissionNotice(permission) {
+  if (permission === "unsupported") {
+    return "This browser does not support Web Push. On iPhone, install Review Path from Safari on iOS 16.4 or later.";
+  }
+  if (permission === "denied") {
+    return "Notifications are blocked. Open Safari settings for Review Path and allow notifications, then return here.";
+  }
+  if (permission !== "granted") return "Notifications stay off until you allow them from this device.";
+  return "Server reminders are on for this device.";
+}
+
+async function sendTestNotification() {
+  if (notificationServerState !== "ready") {
+    notificationNotice = "Enable server reminders first, then send the test.";
+    render();
+    return;
+  }
+  try {
+    const response = await fetch("/api/push/test", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ deviceId })
+    });
+    if (!response.ok) throw new Error("Test push failed");
+    notificationNotice = "Server test sent. Lock the iPhone or close Review Path to confirm background delivery.";
+  } catch {
+    notificationNotice = "The server test could not be delivered. Enable reminders again to refresh this device’s subscription.";
+    notificationServerState = "off";
+  }
+  render();
+}
+
+function urlBase64ToUint8Array(value) {
+  const padding = "=".repeat((4 - (value.length % 4)) % 4);
+  const base64 = (value + padding).replaceAll("-", "+").replaceAll("_", "/");
+  const raw = atob(base64);
+  return Uint8Array.from([...raw].map((character) => character.charCodeAt(0)));
 }
 
 function escapeHtml(value) {
@@ -425,29 +562,30 @@ function practiceMessage(score, attempted) {
 }
 
 function notificationButton() {
-  const permission = notificationPermission();
-  const label = permission === "granted" ? "Reminders on" : "Daily reminders";
+  const label = notificationServerState === "ready" ? "Server reminders on" : "Daily reminders";
   return `<button class="notification-button" data-action="enable-notifications" aria-label="${label}">
     <span aria-hidden="true">◌</span>${notificationState.badgeCount ? `<b>${notificationState.badgeCount}</b>` : ""}
   </button>`;
 }
 
 function renderNotificationModule() {
-  const permission = notificationPermission();
-  const status = permission === "granted"
-    ? "On for this device"
-    : permission === "denied"
-      ? "Blocked · enable in Safari settings"
-      : permission === "unsupported"
-        ? "Not supported in this browser"
-        : "Tap to enable on this device";
+  const status = {
+    checking: "Checking server push…",
+    ready: "On · Upstash-backed server delivery",
+    blocked: "Blocked · enable in iPhone Settings",
+    unsupported: "Requires an iOS 16.4+ Home Screen app",
+    "needs-install": "Add to Home Screen, then enable",
+    unconfigured: "Server connection is not configured yet",
+    off: "Tap Enable to register this device"
+  }[notificationServerState] ?? "Tap Enable to register this device";
+  const ready = notificationServerState === "ready";
   return `
     <section class="reminder-card">
       <div class="reminder-icon" aria-hidden="true">◌</div>
-      <div class="reminder-copy"><p class="eyebrow">COACH REMINDERS</p><h3>Keep one topic warm</h3><p>Checks at 9am, 4pm, and 10pm local time when a topic is still untouched today.</p><small>${status}</small></div>
+      <div class="reminder-copy"><p class="eyebrow">SERVER COACH REMINDERS</p><h3>Reach you even when the app is closed</h3><p>QStash checks at 9am, 4pm, and 10pm IST. Redis records today’s activity, so later reminders stop after you practise.</p><small>${status}</small></div>
       <div class="reminder-actions">
-        <button class="reminder-action" data-action="enable-notifications">${permission === "granted" ? "On" : "Enable"}</button>
-        <button class="reminder-test-action" data-action="test-notification">Send test</button>
+        <button class="reminder-action" data-action="enable-notifications">${ready ? "Refresh" : "Enable"}</button>
+        <button class="reminder-test-action" data-action="test-notification" ${ready ? "" : "disabled"}>Send test</button>
       </div>
     </section>
   `;
@@ -700,6 +838,7 @@ function renderCodeComparison(question) {
 function renderArticleModal(questionId) {
   if (!questionId) return "";
   const article = conceptArticleFor(questionId);
+  const question = findQuestionForGuide(questionId);
   const keyPoints = Array.isArray(article?.keyPoints) ? article.keyPoints : [];
   return `
     <div class="article-modal-backdrop" data-action="close-article-backdrop">
@@ -711,12 +850,25 @@ function renderArticleModal(questionId) {
         ${article
           ? `<p class="article-intro">${escapeHtml(article.intro ?? "")}</p>
             ${keyPoints.length ? `<section class="article-key-points"><h3>Key points</h3><ul>${keyPoints.map((point) => `<li>${escapeHtml(point)}</li>`).join("")}</ul></section>` : ""}
+            ${question?.context ? `<section class="article-depth"><h3>Why it matters in this review</h3><p>${escapeHtml(question.context)}</p><p>${escapeHtml(question.explanation ?? "")}</p></section>` : ""}
             ${article.example ? `<section class="article-example"><h3>Example</h3><pre><code>${escapeHtml(article.example.code ?? "")}</code></pre><p>${escapeHtml(article.example.explanation ?? "")}</p></section>` : ""}
-            ${article.reviewLens ? `<aside class="article-review-lens"><strong>Review lens</strong><p>${escapeHtml(article.reviewLens)}</p></aside>` : ""}`
+            ${question?.answer ? `<section class="article-review-comment"><h3>What a strong review comment sounds like</h3><blockquote>${escapeHtml(question.answer)}</blockquote></section>` : ""}
+            ${article.reviewLens ? `<aside class="article-review-lens"><strong>How to spot and review it</strong><p>${escapeHtml(article.reviewLens)}</p></aside>` : ""}
+            ${question?.principle ? `<aside class="article-thumb-rule"><strong>Reusable L6 thumb rule</strong><p>${escapeHtml(question.principle)}</p></aside>` : ""}`
           : `<p class="article-intro">There is no extended guide for this question yet. The explanation above is the complete review for now.</p>`}
       </section>
     </div>
   `;
+}
+
+function findQuestionForGuide(questionId) {
+  for (const level of REVIEW_LEVELS) {
+    const question = [...level.questions, level.bonus].find((item) => item.id === questionId);
+    if (question) return question;
+  }
+  return CURRICULUM_TESTS
+    .flatMap((assessment) => assessment.questions)
+    .find((question) => question.id === questionId) ?? null;
 }
 
 function renderWrongAnswerReviews(question) {
@@ -1509,12 +1661,6 @@ function celebrate() {
   celebration.classList.add("play");
   window.setTimeout(() => celebration.classList.remove("play"), 1600);
   navigator.vibrate?.(35);
-}
-
-function registerServiceWorker() {
-  if ("serviceWorker" in navigator) {
-    window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js").catch(() => {}));
-  }
 }
 
 function homeIcon() {

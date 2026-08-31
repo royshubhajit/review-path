@@ -2442,8 +2442,10 @@ a:focus-visible {
 }
 
 .article-intro,
+.article-depth p,
 .article-example p,
-.article-review-lens p {
+.article-review-lens p,
+.article-thumb-rule p {
   margin: 0;
   color: var(--muted);
   font-size: 15px;
@@ -2451,15 +2453,19 @@ a:focus-visible {
 }
 
 .article-key-points,
+.article-depth,
 .article-example,
-.article-review-lens {
+.article-review-comment,
+.article-review-lens,
+.article-thumb-rule {
   margin-top: 16px;
   padding-top: 15px;
   border-top: 1px solid var(--line);
 }
 
 .article-modal h3,
-.article-review-lens strong {
+.article-review-lens strong,
+.article-thumb-rule strong {
   margin: 0 0 8px;
   color: var(--dark);
   font-size: 14px;
@@ -2477,6 +2483,22 @@ a:focus-visible {
   color: var(--ink);
   font-size: 15px;
   line-height: 1.48;
+}
+
+.article-depth p + p {
+  margin-top: 9px;
+  color: var(--ink);
+}
+
+.article-review-comment blockquote {
+  margin: 0;
+  padding: 13px 14px;
+  border-left: 4px solid var(--lime-deep);
+  border-radius: 0 12px 12px 0;
+  background: #f1f5e9;
+  color: var(--ink);
+  font-size: 15px;
+  line-height: 1.52;
 }
 
 .article-example pre {
@@ -2507,6 +2529,27 @@ a:focus-visible {
 
 .article-review-lens p {
   color: #53684a;
+}
+
+.article-thumb-rule {
+  padding: 13px;
+  border: 1px solid #d9cfa8;
+  border-radius: 14px;
+  background: #fff8df;
+}
+
+.article-thumb-rule strong {
+  display: block;
+  color: #715f24;
+}
+
+.article-thumb-rule p {
+  color: #665d3c;
+}
+
+.reminder-test-action:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
 }
 
 .assessment-review-list {

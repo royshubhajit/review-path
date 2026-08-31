@@ -14,7 +14,7 @@ An offline-first, single-user Python code-review PWA designed for three-minute p
 - Dedicated answer explanations gated by an `I understand` action
 - A clickable explanation for every incorrect alternative after the right answer is found
 - An Original/Improved code switch on every post-answer explanation
-- Question-specific Read More concept guides with two key ideas, a Python example, and a review lens
+- Longer end-to-end Read More guides with key ideas, production impact, an example, a strong review comment, a review lens, and a reusable L6 thumb rule
 - Post-test answer review with Read More access only after the timed assessment is submitted
 - Rounded, larger mobile typography tuned at the iPhone 14 Pro 393 × 852 CSS-pixel viewport
 - A fresh randomized order for unfinished questions whenever a topic is reopened
@@ -26,13 +26,16 @@ An offline-first, single-user Python code-review PWA designed for three-minute p
 - A full-screen topic Coach debrief with thumb rules and spot/fix guidance
 - First-attempt accuracy, top-five issue diagnosis, streaks, and lifetime stats
 - Coaching practice launched directly from a missed topic in Insights, with ten randomized drills
-- Local reminder module checks untouched topics at 9am, 4pm, and 10pm when the app is open (closed-app iPhone delivery requires a future push service)
+- Standards-based Web Push that can reach an installed iPhone PWA while it is backgrounded or closed
+- Upstash Redis stores only the push subscription and compact daily practice summary; QStash calls the signed reminder endpoint at 9am, 4pm, and 10pm IST
+- Adaptive reminders stop for the rest of the day after the first recorded practice attempt
 - Curriculum gates are shown inline in the home path after topics 3, 6, and 10, with the next required gate highlighted
-- Home reminders include a “Send test” action that verifies device notification permission without consuming a scheduled reminder slot
+- Home reminders include a server-side “Send test” action without consuming a scheduled reminder slot
 - Checkpoints at Levels 3, 6, and 10, aligned with curriculum gates
 - Seven-day inactivity recovery from the last completed checkpoint
-- Local-only persistence with no API, account, or remote database
+- Full learning progress stays in local storage; only a small reminder summary is synced to Redis
 - Installable manifest and offline app-shell cache
+- A deterministic test keeps the complete offline client payload below 1 MB
 
 ## Run locally
 
@@ -40,7 +43,7 @@ An offline-first, single-user Python code-review PWA designed for three-minute p
 npm run serve
 ```
 
-Then open `http://localhost:4173`.
+Then open `http://localhost:4173`. Static learning works locally; Vercel Functions are required to exercise server push.
 
 ## Verify
 
@@ -48,7 +51,17 @@ Then open `http://localhost:4173`.
 npm test
 ```
 
-Progress is stored in browser `localStorage` under `review-path-progress-v2`; reminder slots use `review-path-notifications-v1`.
+Progress is stored in browser `localStorage` under `review-path-progress-v2`. The server receives only the installation ID, push subscription, current curriculum step, average score, and whether any topic was practised today.
+
+## Server push configuration
+
+1. Create and connect Upstash Redis and QStash to the Vercel project. The server accepts the direct Upstash names and Vercel Marketplace's `UPSTASH_REDIS_KV_REST_API_*` names.
+2. Add the variables shown in `.env.example` to Vercel Production, Preview, and Development.
+3. Generate one VAPID key pair with `npx web-push generate-vapid-keys --json`; keep the private key server-side.
+4. Create one QStash schedule for `/api/cron/reminders` at 9am, 4pm, and 10pm in `Asia/Kolkata`. As a CLI alternative, run `npm run configure:qstash` with `QSTASH_TOKEN` and `APP_ORIGIN` available; do not use both methods or you will create duplicate schedules.
+5. Redeploy after environment variables are connected.
+
+On iPhone, Web Push requires iOS 16.4 or later, installation through Safari’s Add to Home Screen action, and a user tap on Enable before permission can be requested. Delivery is handled by the operating system and push service, so no web application can promise delivery through Focus modes, disabled notifications, loss of connectivity, or an expired subscription.
 
 ## Content authoring policy
 
