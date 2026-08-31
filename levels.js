@@ -1,4 +1,13 @@
 import { QUESTION_ADDITIONS } from "./question-additions.js";
+import { QUESTION_EXPANSION_FOUNDATIONS } from "./question-expansion-foundations.js";
+import { QUESTION_EXPANSION_CORE } from "./question-expansion-core.js";
+import { QUESTION_EXPANSION_ADVANCED } from "./question-expansion-advanced.js";
+
+const QUESTION_EXPANSIONS = {
+  ...QUESTION_EXPANSION_FOUNDATIONS,
+  ...QUESTION_EXPANSION_CORE,
+  ...QUESTION_EXPANSION_ADVANCED
+};
 
 const CORRECT = { issue: 40, impact: 25, action: 25, tone: 10 };
 const PARTIAL = [
@@ -16,7 +25,7 @@ function question(issue, value) {
   );
   answers.splice(correctIndex, 0, {
     text: value.answer,
-    feedback: "Correct. Open the explanation to consolidate the reasoning."
+    feedback: "Correct. Open the explanation to consolidate the reasoning and reusable review rule."
   });
   let partialIndex = 0;
   return {
@@ -45,9 +54,11 @@ function plainChoice(text) {
 }
 
 function level(value) {
-  const coreQuestions = [...value.questions, ...(QUESTION_ADDITIONS[value.id] ?? [])].map((item) =>
-    question(value.topic, item)
-  );
+  const coreQuestions = [
+    ...value.questions,
+    ...(QUESTION_ADDITIONS[value.id] ?? []),
+    ...(QUESTION_EXPANSIONS[value.id] ?? [])
+  ].map((item) => question(value.topic, item));
   const bonusQuestion = question(value.topic, value.bonus);
   return {
     ...value,

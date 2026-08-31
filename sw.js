@@ -1,4 +1,4 @@
-const CACHE_NAME = "review-path-v13";
+const CACHE_NAME = "review-path-v14";
 const BADGE_STATE_CACHE = "review-path-badge-v1";
 const BADGE_STATE_URL = new URL("/__review_path_badge__", self.location.origin).href;
 const APP_SHELL = [
@@ -11,8 +11,14 @@ const APP_SHELL = [
   "./concept-articles.js",
   "./concept-articles-foundations.js",
   "./concept-articles-advanced.js",
+  "./concept-articles-expansion-foundations.js",
+  "./concept-articles-expansion-core.js",
+  "./concept-articles-expansion-advanced.js",
   "./levels.js",
   "./question-additions.js",
+  "./question-expansion-foundations.js",
+  "./question-expansion-core.js",
+  "./question-expansion-advanced.js",
   "./assessments.js",
   "./manifest.webmanifest",
   "./icon.svg"

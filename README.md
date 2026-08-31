@@ -4,7 +4,7 @@ An offline-first, single-user Python code-review PWA designed for three-minute p
 
 ## What is included
 
-- Ten named Python topics with twelve curated reviews each
+- Ten named Python topics with a curated 20-question pool each; every learning round draws 12
 - Ten-question coaching practice sets for every topic (nine core reviews plus one dedicated drill)
 - Four plausible choices per question, each with question-specific near-miss feedback
 - Plain-language choices without review-severity shorthand
@@ -17,7 +17,8 @@ An offline-first, single-user Python code-review PWA designed for three-minute p
 - Longer end-to-end Read More guides with key ideas, production impact, an example, a strong review comment, a review lens, and a reusable L6 thumb rule
 - Post-test answer review with Read More access only after the timed assessment is submitted
 - Rounded, larger mobile typography tuned at the iPhone 14 Pro 393 × 852 CSS-pixel viewport
-- A fresh randomized order for unfinished questions whenever a topic is reopened
+- A persistent randomized 12-question round for unfinished topics, so progress never shifts mid-round
+- Fresh 12-question replays after mastery, prioritizing reviews the learner has not seen before
 - Try-based lesson scoring: 100, 50, 25, or 0 from the first through fourth distinct choice
 - Three cumulative 30-minute curriculum tests after topics 3, 6, and 10
 - Fifteen randomly selected unseen assessment questions with 70% required to advance

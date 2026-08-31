@@ -2,6 +2,7 @@ export const STORAGE_KEY = "review-path-progress-v2";
 export const INACTIVITY_DAYS = 7;
 export const CHECKPOINTS = [3, 6, 10];
 export const TRY_SCORES = [100, 50, 25, 0];
+export const TOPIC_ROUND_SIZE = 12;
 
 const TEST_LEVELS = {
   "test-1": 3,
@@ -11,12 +12,13 @@ const TEST_LEVELS = {
 
 export function freshProgress() {
   return {
-    version: 3,
+    version: 4,
     currentLevel: 1,
     masteredLevels: [],
     lifetimeCompletedLevels: [],
     understoodQuestions: [],
     questionAttempts: {},
+    levelRounds: {},
     bonusAttempts: {},
     bonusCompletions: [],
     hintQuestions: [],
@@ -64,8 +66,8 @@ export function topicScore(progress, level) {
   const total = attempts.reduce((sum, [, attempt]) => sum + (Number(attempt.score) || 0), 0);
   return {
     score: attempts.length ? Math.round(total / attempts.length) : 0,
-    attempted: attempts.length,
-    total: level.questions.length
+    attempted: Math.min(attempts.length, Math.min(TOPIC_ROUND_SIZE, level.questions.length)),
+    total: Math.min(TOPIC_ROUND_SIZE, level.questions.length)
   };
 }
 
@@ -108,6 +110,9 @@ export function applyInactivityReset(progress, todayKey = localDateKey()) {
       masteredLevels: progress.masteredLevels.filter((levelId) => levelId <= checkpoint),
       understoodQuestions: progress.understoodQuestions.filter(
         (key) => Number(key.split("::")[0]) <= checkpoint
+      ),
+      levelRounds: Object.fromEntries(
+        Object.entries(progress.levelRounds ?? {}).filter(([levelId]) => Number(levelId) <= checkpoint)
       ),
       passedTests: progress.passedTests.filter(
         (testId) => (TEST_LEVELS[testId] ?? Number.POSITIVE_INFINITY) <= checkpoint
@@ -323,10 +328,11 @@ export function understandQuestion(progress, key) {
 }
 
 export function nextQuestionIndex(progress, level) {
-  const index = level.questions.findIndex(
-    (item) => !progress.understoodQuestions.includes(questionKey(level.id, item.id))
+  const questionIds = roundQuestionIds(progress, level);
+  const index = questionIds.findIndex(
+    (questionId) => !progress.understoodQuestions.includes(questionKey(level.id, questionId))
   );
-  return index === -1 ? level.questions.length : index;
+  return index === -1 ? questionIds.length : index;
 }
 
 export function shuffledQuestionIds(level, random = Math.random) {
@@ -338,27 +344,94 @@ export function shuffledQuestionIds(level, random = Math.random) {
   return ids;
 }
 
+function expectedRoundSize(level) {
+  return Math.min(TOPIC_ROUND_SIZE, level.questions.length);
+}
+
+function validRoundQuestionIds(progress, level) {
+  const savedIds = progress.levelRounds?.[String(level.id)]?.questionIds;
+  if (!Array.isArray(savedIds)) return [];
+  const poolIds = new Set(level.questions.map((question) => question.id));
+  const validIds = [...new Set(savedIds)].filter((questionId) => poolIds.has(questionId));
+  return validIds.length === expectedRoundSize(level) ? validIds : [];
+}
+
+function roundQuestionIds(progress, level) {
+  const savedIds = validRoundQuestionIds(progress, level);
+  if (savedIds.length) return savedIds;
+  const understoodIds = level.questions
+    .filter((question) =>
+      progress.understoodQuestions.includes(questionKey(level.id, question.id))
+    )
+    .map((question) => question.id);
+  const remainingIds = level.questions
+    .map((question) => question.id)
+    .filter((questionId) => !understoodIds.includes(questionId));
+  return [...understoodIds, ...remainingIds].slice(0, expectedRoundSize(level));
+}
+
+function shuffleIds(questionIds, random) {
+  const ids = [...questionIds];
+  for (let index = ids.length - 1; index > 0; index -= 1) {
+    const swapIndex = Math.floor(random() * (index + 1));
+    [ids[index], ids[swapIndex]] = [ids[swapIndex], ids[index]];
+  }
+  return ids;
+}
+
 export function questionOrderForVisit(progress, level, random = Math.random) {
-  const shuffledIds = shuffledQuestionIds(level, random);
-  const pendingIds = shuffledIds.filter(
+  const shuffledPoolIds = shuffledQuestionIds(level, random);
+  const understoodIds = new Set(
+    level.questions
+      .filter((question) =>
+        progress.understoodQuestions.includes(questionKey(level.id, question.id))
+      )
+      .map((question) => question.id)
+  );
+  const mastered = progress.masteredLevels.includes(level.id);
+  let selectedIds = validRoundQuestionIds(progress, level);
+  let nextProgress = progress;
+
+  if (mastered) {
+    const unseenIds = shuffledPoolIds.filter((questionId) => !understoodIds.has(questionId));
+    const seenIds = shuffledPoolIds.filter((questionId) => understoodIds.has(questionId));
+    selectedIds = [...unseenIds, ...seenIds].slice(0, expectedRoundSize(level));
+  } else if (!selectedIds.length) {
+    const completedIds = shuffledPoolIds.filter((questionId) => understoodIds.has(questionId));
+    const unseenIds = shuffledPoolIds.filter((questionId) => !understoodIds.has(questionId));
+    selectedIds = [...completedIds, ...unseenIds].slice(0, expectedRoundSize(level));
+    nextProgress = {
+      ...progress,
+      levelRounds: {
+        ...(progress.levelRounds ?? {}),
+        [String(level.id)]: { questionIds: selectedIds }
+      }
+    };
+  }
+
+  const visitIds = shuffleIds(selectedIds, random);
+  const pendingIds = visitIds.filter(
     (questionId) => !progress.understoodQuestions.includes(questionKey(level.id, questionId))
   );
+  const replay = mastered || pendingIds.length === 0;
   return {
-    questionIds: pendingIds.length ? pendingIds : shuffledIds,
-    replay: pendingIds.length === 0
+    questionIds: replay ? visitIds : pendingIds,
+    roundQuestionIds: selectedIds,
+    replay,
+    progress: nextProgress
   };
 }
 
 export function levelQuestionProgress(progress, level) {
-  return level.questions.filter((item) =>
-    progress.understoodQuestions.includes(questionKey(level.id, item.id))
+  return roundQuestionIds(progress, level).filter((questionId) =>
+    progress.understoodQuestions.includes(questionKey(level.id, questionId))
   ).length;
 }
 
 export function reconcileCurriculumProgress(progress, levels) {
   const completedLevelIds = progress.masteredLevels.filter((levelId) => {
     const level = levels.find((item) => item.id === levelId);
-    return level && levelQuestionProgress(progress, level) === level.questions.length;
+    return level && levelQuestionProgress(progress, level) === expectedRoundSize(level);
   });
   const reopenedLevelIds = progress.masteredLevels.filter(
     (levelId) => !completedLevelIds.includes(levelId)
@@ -458,7 +531,7 @@ export function progressStats(progress, levels) {
 
 export function normalizeProgress(value) {
   const fallback = freshProgress();
-  if (!value || typeof value !== "object" || ![2, 3].includes(value.version)) return fallback;
+  if (!value || typeof value !== "object" || ![2, 3, 4].includes(value.version)) return fallback;
   const normalizeAttempts = (attempts, isBonus = false) => Object.fromEntries(
     Object.entries(attempts && typeof attempts === "object" ? attempts : {}).map(([key, attempt]) => [
       key,
@@ -477,7 +550,7 @@ export function normalizeProgress(value) {
   return {
     ...fallback,
     ...value,
-    version: 3,
+    version: 4,
     masteredLevels: Array.isArray(value.masteredLevels) ? value.masteredLevels : [],
     lifetimeCompletedLevels: Array.isArray(value.lifetimeCompletedLevels)
       ? value.lifetimeCompletedLevels
@@ -499,6 +572,19 @@ export function normalizeProgress(value) {
       : null,
     topicActivity: value.topicActivity && typeof value.topicActivity === "object"
       ? value.topicActivity
+      : {},
+    levelRounds: value.levelRounds && typeof value.levelRounds === "object"
+      ? Object.fromEntries(
+          Object.entries(value.levelRounds).map(([levelId, round]) => [
+            levelId,
+            {
+              questionIds: Array.isArray(round?.questionIds)
+                ? [...new Set(round.questionIds.filter((questionId) => typeof questionId === "string"))]
+                    .slice(0, TOPIC_ROUND_SIZE)
+                : []
+            }
+          ])
+        )
       : {},
     questionAttempts: normalizeAttempts(value.questionAttempts),
     bonusAttempts: normalizeAttempts(value.bonusAttempts, true)

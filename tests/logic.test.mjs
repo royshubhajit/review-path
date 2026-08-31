@@ -24,6 +24,7 @@ import {
   scoreOption,
   scoreForTries,
   selectAssessmentQuestions,
+  TOPIC_ROUND_SIZE,
   topicScore,
   understandQuestion
 } from "../logic.js";
@@ -38,9 +39,9 @@ import {
   resetNotificationBadge
 } from "../notifications.js";
 
-test("ten named topics contain one hundred twenty core questions and ten bonus drills", () => {
+test("ten named topics contain twenty-question pools and ten bonus drills", () => {
   assert.equal(REVIEW_LEVELS.length, 10);
-  assert.equal(REVIEW_LEVELS.reduce((sum, level) => sum + level.questions.length, 0), 120);
+  assert.equal(REVIEW_LEVELS.reduce((sum, level) => sum + level.questions.length, 0), 200);
   assert.equal(BONUS_QUESTIONS.length, 10);
   assert.equal(PRACTICE_QUESTIONS.length, 100);
   assert.equal(new Set(PRACTICE_QUESTIONS.map((question) => question.id)).size, 100);
@@ -48,11 +49,11 @@ test("ten named topics contain one hundred twenty core questions and ten bonus d
     ...level.questions.map((question) => question.id),
     level.bonus.id
   ]);
-  assert.equal(new Set(allQuestionIds).size, 130);
+  assert.equal(new Set(allQuestionIds).size, 210);
   assert.ok(REVIEW_LEVELS.some((level) => level.topic === "Naming conventions"));
   assert.ok(REVIEW_LEVELS.some((level) => level.topic === "Space complexity"));
   for (const level of REVIEW_LEVELS) {
-    assert.equal(level.questions.length, 12);
+    assert.equal(level.questions.length, 20);
     assert.equal(level.practiceQuestions.length, 10);
     assert.equal(level.coach.thumbRules.length, 3);
     assert.ok(level.coach.message.length > 60);
@@ -85,6 +86,7 @@ test("every question has one deterministic 100-point answer and stays under thre
     assert.ok(question.correctedCode.length > 0);
     for (const option of question.options) {
       assert.ok(option.text.length >= 65);
+      assert.ok(option.feedback.length >= 60);
       assert.doesNotMatch(option.text, /^(Major|Blocker|Suggestion):/);
     }
   }
@@ -151,10 +153,10 @@ test("topic cards expose an average score out of one hundred", () => {
   const first = level.questions[0];
   const second = level.questions[1];
   let progress = freshProgress();
-  assert.deepEqual(topicScore(progress, level), { score: 0, attempted: 0, total: 12 });
+  assert.deepEqual(topicScore(progress, level), { score: 0, attempted: 0, total: TOPIC_ROUND_SIZE });
   progress = recordQuestionCompletion(progress, questionKey(1, first.id), level.topic, 1, 100, false);
   progress = recordQuestionCompletion(progress, questionKey(1, second.id), level.topic, 2, 50, false);
-  assert.deepEqual(topicScore(progress, level), { score: 75, attempted: 2, total: 12 });
+  assert.deepEqual(topicScore(progress, level), { score: 75, attempted: 2, total: TOPIC_ROUND_SIZE });
 });
 
 test("three cumulative assessments draw fifteen unseen questions and cover every included topic", () => {
@@ -254,32 +256,58 @@ test("understanding gates question progress and resumes at the next question", (
   assert.equal(nextQuestionIndex(progress, level), 1);
 });
 
-test("each topic visit shuffles only unfinished questions and completed topics replay in a fresh order", () => {
+test("each topic persists twelve questions until mastery and then replays a fresh unseen-first sample", () => {
   const level = REVIEW_LEVELS[0];
-  const firstKey = questionKey(level.id, level.questions[0].id);
-  const progress = understandQuestion(freshProgress(), firstKey);
-  const earlyVisit = questionOrderForVisit(progress, level, () => 0);
-  const laterVisit = questionOrderForVisit(progress, level, () => 0.5);
-
-  assert.equal(earlyVisit.replay, false);
-  assert.equal(earlyVisit.questionIds.length, 11);
-  assert.equal(new Set(earlyVisit.questionIds).size, 11);
-  assert.ok(!earlyVisit.questionIds.includes(level.questions[0].id));
-  assert.notDeepEqual(earlyVisit.questionIds, laterVisit.questionIds);
-
-  const completedProgress = level.questions.reduce(
-    (current, question) => understandQuestion(current, questionKey(level.id, question.id)),
-    freshProgress()
+  const firstVisit = questionOrderForVisit(freshProgress(), level, () => 0.17);
+  assert.equal(firstVisit.replay, false);
+  assert.equal(firstVisit.questionIds.length, TOPIC_ROUND_SIZE);
+  assert.equal(firstVisit.roundQuestionIds.length, TOPIC_ROUND_SIZE);
+  assert.deepEqual(
+    firstVisit.progress.levelRounds[String(level.id)].questionIds,
+    firstVisit.roundQuestionIds
   );
-  const replay = questionOrderForVisit(completedProgress, level, () => 0);
+  const differentFreshRound = questionOrderForVisit(freshProgress(), level, () => 0.83);
+  assert.notDeepEqual(
+    new Set(differentFreshRound.roundQuestionIds),
+    new Set(firstVisit.roundQuestionIds)
+  );
+
+  const completedId = firstVisit.questionIds[0];
+  const partialProgress = understandQuestion(
+    firstVisit.progress,
+    questionKey(level.id, completedId)
+  );
+  const laterVisit = questionOrderForVisit(partialProgress, level, () => 0.61);
+
+  assert.equal(laterVisit.replay, false);
+  assert.equal(laterVisit.questionIds.length, TOPIC_ROUND_SIZE - 1);
+  assert.ok(!laterVisit.questionIds.includes(completedId));
+  assert.deepEqual(
+    new Set(laterVisit.roundQuestionIds),
+    new Set(firstVisit.roundQuestionIds)
+  );
+
+  const completedProgress = firstVisit.roundQuestionIds.reduce(
+    (current, questionId) => understandQuestion(current, questionKey(level.id, questionId)),
+    firstVisit.progress
+  );
+  const replay = questionOrderForVisit(
+    { ...completedProgress, masteredLevels: [level.id] },
+    level,
+    () => 0.37
+  );
   assert.equal(replay.replay, true);
-  assert.equal(replay.questionIds.length, 12);
-  assert.equal(new Set(replay.questionIds).size, 12);
+  assert.equal(replay.questionIds.length, TOPIC_ROUND_SIZE);
+  assert.equal(new Set(replay.questionIds).size, TOPIC_ROUND_SIZE);
+  assert.equal(
+    replay.questionIds.filter((questionId) => !firstVisit.roundQuestionIds.includes(questionId)).length,
+    8
+  );
 });
 
-test("expanded topics preserve old answers but reopen active mastery", () => {
-  const oldQuestionIds = REVIEW_LEVELS[0].questions.slice(0, 4).map((question) =>
-    questionKey(1, question.id)
+test("expanded pools preserve mastery after the prior twelve-question curriculum", () => {
+  const oldQuestionIds = REVIEW_LEVELS.slice(0, 2).flatMap((level) =>
+    level.questions.slice(0, TOPIC_ROUND_SIZE).map((question) => questionKey(level.id, question.id))
   );
   const oldProgress = {
     ...freshProgress(),
@@ -290,10 +318,10 @@ test("expanded topics preserve old answers but reopen active mastery", () => {
   };
   const reconciled = reconcileCurriculumProgress(oldProgress, REVIEW_LEVELS);
 
-  assert.equal(reconciled.changed, true);
-  assert.equal(reconciled.reopenedLevel, 1);
-  assert.equal(reconciled.progress.currentLevel, 1);
-  assert.deepEqual(reconciled.progress.masteredLevels, []);
+  assert.equal(reconciled.changed, false);
+  assert.equal(reconciled.reopenedLevel, null);
+  assert.equal(reconciled.progress.currentLevel, 3);
+  assert.deepEqual(reconciled.progress.masteredLevels, [1, 2]);
   assert.deepEqual(reconciled.progress.lifetimeCompletedLevels, [1, 2]);
   assert.deepEqual(reconciled.progress.understoodQuestions, oldQuestionIds);
 });
@@ -311,6 +339,10 @@ test("seven inactive days return active mastery to the last checkpoint", () => {
     ],
     passedTests: ["test-1", "test-2"],
     currentStreak: 4,
+    levelRounds: {
+      5: { questionIds: ["kept"] },
+      8: { questionIds: ["removed-too"] }
+    },
     lastStudyDate: "2026-08-20"
   };
   const result = applyInactivityReset(progress, "2026-08-27");
@@ -320,6 +352,7 @@ test("seven inactive days return active mastery to the last checkpoint", () => {
   assert.deepEqual(result.progress.masteredLevels, [1, 2, 3, 4, 5, 6]);
   assert.deepEqual(result.progress.understoodQuestions, [questionKey(5, "kept"), questionKey(6, "kept-too")]);
   assert.deepEqual(result.progress.passedTests, ["test-1", "test-2"]);
+  assert.deepEqual(Object.keys(result.progress.levelRounds), ["5"]);
   assert.deepEqual(result.progress.lifetimeCompletedLevels, [1, 2, 3, 4, 5, 6, 7, 8]);
 });
 

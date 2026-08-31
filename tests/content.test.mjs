@@ -2,13 +2,53 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { ASSESSMENT_QUESTIONS } from "../assessments.js";
 import { CONCEPT_ARTICLES, conceptArticleFor } from "../concept-articles.js";
+import { CONCEPT_ARTICLES_EXPANSION_FOUNDATIONS } from "../concept-articles-expansion-foundations.js";
+import { CONCEPT_ARTICLES_EXPANSION_CORE } from "../concept-articles-expansion-core.js";
+import { CONCEPT_ARTICLES_EXPANSION_ADVANCED } from "../concept-articles-expansion-advanced.js";
 import { REVIEW_LEVELS } from "../levels.js";
+import { QUESTION_EXPANSION_FOUNDATIONS } from "../question-expansion-foundations.js";
+import { QUESTION_EXPANSION_CORE } from "../question-expansion-core.js";
+import { QUESTION_EXPANSION_ADVANCED } from "../question-expansion-advanced.js";
 
 const LESSON_QUESTIONS = REVIEW_LEVELS.flatMap((level) => [
   ...level.questions,
   level.bonus
 ]);
 const UNIQUE_QUESTIONS = [...LESSON_QUESTIONS, ...ASSESSMENT_QUESTIONS];
+
+test("the curated expansion is balanced across every topic and answer-length rank", () => {
+  const groups = {
+    ...QUESTION_EXPANSION_FOUNDATIONS,
+    ...QUESTION_EXPANSION_CORE,
+    ...QUESTION_EXPANSION_ADVANCED
+  };
+  const questions = Object.values(groups).flat();
+  const articles = {
+    ...CONCEPT_ARTICLES_EXPANSION_FOUNDATIONS,
+    ...CONCEPT_ARTICLES_EXPANSION_CORE,
+    ...CONCEPT_ARTICLES_EXPANSION_ADVANCED
+  };
+  const positionCounts = [0, 0, 0, 0];
+  const lengthRankCounts = [0, 0, 0, 0];
+
+  assert.deepEqual(Object.keys(groups).sort(), ["1", "10", "2", "3", "4", "5", "6", "7", "8", "9"]);
+  for (const group of Object.values(groups)) assert.equal(group.length, 8);
+  assert.equal(questions.length, 80);
+  assert.equal(new Set(questions.map((question) => question.id)).size, 80);
+  assert.deepEqual(Object.keys(articles).sort(), questions.map((question) => question.id).sort());
+
+  for (const question of questions) {
+    positionCounts[question.correctIndex] += 1;
+    const options = question.distractors.map((item) => item.text);
+    options.splice(question.correctIndex, 0, question.answer);
+    const lengths = options.map((option) => option.length);
+    const rank = [...lengths].sort((left, right) => right - left).indexOf(lengths[question.correctIndex]);
+    lengthRankCounts[rank] += 1;
+  }
+
+  assert.deepEqual(positionCounts, [20, 20, 20, 20]);
+  assert.deepEqual(lengthRankCounts, [20, 20, 20, 20]);
+});
 
 test("every unique lesson and assessment question has one Read More article", () => {
   const questionIds = UNIQUE_QUESTIONS.map((question) => question.id);

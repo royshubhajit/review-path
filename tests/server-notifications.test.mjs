@@ -94,6 +94,9 @@ test("the complete offline client payload stays below one megabyte", async () =>
     "index.html", "styles.css", "app.js", "logic.js", "notifications.js",
     "levels.js", "question-additions.js", "assessments.js", "concept-articles.js",
     "concept-articles-foundations.js", "concept-articles-advanced.js", "sw.js",
+    "question-expansion-foundations.js", "question-expansion-core.js",
+    "question-expansion-advanced.js", "concept-articles-expansion-foundations.js",
+    "concept-articles-expansion-core.js", "concept-articles-expansion-advanced.js",
     "manifest.webmanifest", "icon.svg"
   ];
   const sizes = await Promise.all(clientFiles.map(async (file) => (await stat(new URL(`../${file}`, import.meta.url))).size));

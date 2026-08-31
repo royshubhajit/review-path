@@ -11,6 +11,7 @@ import {
 } from "./notifications.js";
 import {
   STORAGE_KEY,
+  TOPIC_ROUND_SIZE,
   applyInactivityReset,
   completeBonus,
   completeAssessment,
@@ -63,16 +64,13 @@ let progressSyncTimerId = null;
 const DEVICE_STORAGE_KEY = "review-path-device-v1";
 const REMINDER_TIME_ZONE = "Asia/Kolkata";
 const deviceId = loadDeviceId();
-const TOTAL_CORE_QUESTIONS = REVIEW_LEVELS.reduce(
-  (total, level) => total + level.questions.length,
-  0
-);
+const TOTAL_CORE_QUESTIONS = REVIEW_LEVELS.length * TOPIC_ROUND_SIZE;
 
 const curriculumResult = reconcileCurriculumProgress(progress, REVIEW_LEVELS);
 progress = curriculumResult.progress;
 if (curriculumResult.changed) {
   resetNotice =
-    "This path now has twelve reviews per topic. Your previous answers and lifetime results are saved; continue from Level " +
+    "This path has refreshed review pools. Your previous answers and lifetime results are saved; continue from Level " +
     curriculumResult.reopenedLevel +
     " to complete the new material.";
 }
@@ -450,7 +448,7 @@ function renderHome() {
     ? "15 questions · 30 minutes · 70% to pass"
     : allComplete
       ? "Ten topics and all three curriculum tests passed."
-      : escapeHtml(currentLevel.topic) + " · Question " + Math.min(questionCount + 1, currentLevel.questions.length) + " of " + currentLevel.questions.length;
+      : escapeHtml(currentLevel.topic) + " · Question " + Math.min(questionCount + 1, TOPIC_ROUND_SIZE) + " of " + TOPIC_ROUND_SIZE + " · selected from " + currentLevel.questions.length;
   const primaryAction = step.type === "test"
     ? `<button class="primary-button continue-button" data-assessment="${step.assessment.id}">
         <span>${step.resume ? "Resume timed test" : "Start curriculum gate"}</span><span aria-hidden="true">→</span>
@@ -604,7 +602,7 @@ function renderTopicRow(level) {
       <span class="topic-number">${mastered ? "✓" : level.id}</span>
       <span class="topic-copy">
         <strong>${escapeHtml(level.topic)}</strong>
-        <small>${escapeHtml(level.description)} · ${score.attempted}/${score.total} reviewed</small>
+        <small>${escapeHtml(level.description)} · ${score.attempted}/${score.total} reviewed · ${level.questions.length} in pool</small>
       </span>
       <span class="topic-progress" aria-label="${score.score} out of 100 average score">${score.score}/100</span>
     </button>
@@ -666,7 +664,7 @@ function activeContext() {
     level,
     question: level.questions.find((item) => item.id === questionId) ?? level.questions[0],
     questionIndex: activeReviewReplay ? activeQuestionIndex : completedCount,
-    total: level.questions.length
+    total: TOPIC_ROUND_SIZE
   };
 }
 
@@ -677,7 +675,7 @@ function renderQuestion() {
   const progressPercent = isBonus
     ? ((questionIndex + 1) / total) * 100
     : ((REVIEW_LEVELS.slice(0, level.id - 1).reduce(
-        (sum, item) => sum + item.questions.length,
+        (sum) => sum + TOPIC_ROUND_SIZE,
         0
       ) + questionIndex + 1) /
         TOTAL_CORE_QUESTIONS) *
@@ -908,7 +906,7 @@ function renderLevelComplete() {
     `
       <section class="coach-complete" role="dialog" aria-modal="true" aria-labelledby="coach-title">
         <header class="coach-complete-top">
-          <span>LEVEL ${level.id} · ${level.questions.length}/${level.questions.length}</span>
+          <span>LEVEL ${level.id} · ${TOPIC_ROUND_SIZE}/${TOPIC_ROUND_SIZE}</span>
           <span>◆ ${progress.currentStreak} day streak</span>
         </header>
 
@@ -1156,7 +1154,10 @@ function formatDuration(milliseconds) {
 
 function renderStats() {
   const stats = progressStats(progress, REVIEW_LEVELS);
-  const understood = progress.understoodQuestions.length;
+  const understood = REVIEW_LEVELS.reduce(
+    (total, level) => total + levelQuestionProgress(progress, level),
+    0
+  );
   const completionPercentage = Math.round((understood / TOTAL_CORE_QUESTIONS) * 100);
   return renderShell(
     `
@@ -1324,6 +1325,10 @@ function beginLevel(levelId) {
     return;
   }
   const visitOrder = questionOrderForVisit(progress, level);
+  if (visitOrder.progress !== progress) {
+    progress = visitOrder.progress;
+    saveProgress();
+  }
   activeQuestionOrder = visitOrder.questionIds;
   activeReviewReplay = visitOrder.replay;
   activeQuestionIndex = 0;
